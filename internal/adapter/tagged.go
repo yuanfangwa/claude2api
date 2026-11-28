@@ -10,48 +10,53 @@ import (
 // 因此让模型只输出一套强约束标签 DSL，服务端再解析为协议无关的中间语义，
 // 最后由各协议 handler 输出成 OpenAI / Anthropic 的 tool_calls / tool_use。
 //
-// 模型输出契约：
+// 模型输出契约。协议里没有 <think>：实测让模型把推理过程写进标签时，上游会以
+// reasoning_extraction 的 refusal 掐断回复（去掉该要求后同一请求恢复正常，样本量有限）；
+// 思考过程改由上游的原生思考事件提供，见 parseCompletionSSE。
 //
-//	<think>...</think>
 //	<tool_calls>[{"name":"Read","arguments":{"path":"..."}}]</tool_calls>
 //
 // 或：
 //
-//	<think>...</think>
 //	<final_answer>给用户的最终回复</final_answer>
+//
+// 调用工具前可以先给用户留一句话：
+//
+//	<final_answer>我先看一下配置</final_answer>
+//	<tool_calls>[{"name":"Read","arguments":{"path":"..."}}]</tool_calls>
 
 const taggedToolPromptParallel = `Write the AI assistant's next response using only the following XML-like tags:
 
-- <think>...</think>
 - <tool_calls>[{"name":"ToolName","arguments":{...}}]</tool_calls>
 - <final_answer>...</final_answer>
 
 Rules:
-- You may output one or more <think> blocks.
-- You must then output exactly one terminal block: either <tool_calls> or <final_answer>.
+- Do not output your reasoning process and do not use <think> blocks; only the blocks above are allowed.
+- You must then end with <tool_calls> when tools are needed, or <final_answer> when they are not.
+- Right before <tool_calls>, you may write one short <final_answer> message to the user, for example saying what you are about to do.
 - Do not output any text outside these tags.
 - In <tool_calls>, the content must be a valid JSON array. Each item must be an object with keys "name" and "arguments".
 - If you need only one tool, still use <tool_calls> with an array of length 1.
 - In string values inside <tool_calls>, you must escape quotes, backslashes, and newlines exactly as JSON requires.
-- After </tool_calls> or </final_answer>, stop immediately.
-- Never generate Observation, tool results, or a second terminal block in the same response.
+- After </tool_calls>, or after </final_answer> when no <tool_calls> follows, stop immediately.
+- Never generate Observation or tool results, and never output a second <tool_calls> or <final_answer> block in the same response.
 - Never output <observation>; the system will provide tool results in the next turn.
 `
 
 const taggedToolPromptSingle = `Write the AI assistant's next response using only the following XML-like tags:
 
-- <think>...</think>
 - <tool_call>{"name":"ToolName","arguments":{...}}</tool_call>
 - <final_answer>...</final_answer>
 
 Rules:
-- You may output one or more <think> blocks.
-- You must then output exactly one terminal block: either <tool_call> or <final_answer>.
+- Do not output your reasoning process and do not use <think> blocks; only the blocks above are allowed.
+- You must then end with <tool_call> when a tool is needed, or <final_answer> when it is not.
+- Right before <tool_call>, you may write one short <final_answer> message to the user, for example saying what you are about to do.
 - Do not output any text outside these tags.
 - In <tool_call>, the content must be a valid JSON object with keys "name" and "arguments".
 - In string values inside <tool_call>, you must escape quotes, backslashes, and newlines exactly as JSON requires.
-- After </tool_call> or </final_answer>, stop immediately.
-- Never generate Observation, tool results, or a second terminal block in the same response.
+- After </tool_call>, or after </final_answer> when no <tool_call> follows, stop immediately.
+- Never generate Observation or tool results, and never output a second <tool_call> or <final_answer> block in the same response.
 - Never output <observation>; the system will provide tool results in the next turn.
 `
 
@@ -252,7 +257,33 @@ func ParseTaggedOutput(text string) (TaggedOutput, error) {
 	var finalAnswer string
 	hasFinal := false
 
+	readTools := func(pos int) error {
+		tag := "tool_calls"
+		if !strings.HasPrefix(content[pos:], "<tool_calls>") {
+			tag = "tool_call"
+		}
+		raw, _, err := readBlock(pos, tag)
+		if err != nil {
+			return err
+		}
+		if tag == "tool_calls" {
+			toolCalls, err = parseToolCallsBlock(strings.TrimSpace(raw))
+		} else {
+			toolCalls, err = parseToolCallBlock(strings.TrimSpace(raw))
+		}
+		return err
+	}
+
+	afterFinal := false
 	for pos < n {
+		if afterFinal {
+			// final_answer 之后只认工具调用：跳过其它的标签和文字，与流式解析器保持一致。
+			i := strings.Index(content[pos:], "<tool_call")
+			if i < 0 {
+				break
+			}
+			pos += i
+		}
 		switch {
 		case strings.HasPrefix(content[pos:], "<think>"):
 			raw, next, err := readBlock(pos, "think")
@@ -263,34 +294,23 @@ func ParseTaggedOutput(text string) (TaggedOutput, error) {
 				thinkingBlocks = append(thinkingBlocks, t)
 			}
 			pos = skipWS(next)
-		case strings.HasPrefix(content[pos:], "<tool_calls>"):
-			raw, _, err := readBlock(pos, "tool_calls")
-			if err != nil {
-				return TaggedOutput{}, err
-			}
-			toolCalls, err = parseToolCallsBlock(strings.TrimSpace(raw))
-			if err != nil {
-				return TaggedOutput{}, err
-			}
-			pos = n
-		case strings.HasPrefix(content[pos:], "<tool_call>"):
-			raw, _, err := readBlock(pos, "tool_call")
-			if err != nil {
-				return TaggedOutput{}, err
-			}
-			toolCalls, err = parseToolCallBlock(strings.TrimSpace(raw))
-			if err != nil {
-				return TaggedOutput{}, err
+		case strings.HasPrefix(content[pos:], "<tool_calls>"), strings.HasPrefix(content[pos:], "<tool_call>"):
+			if err := readTools(pos); err != nil {
+				if !afterFinal {
+					return TaggedOutput{}, err
+				}
+				// 不是完整的工具块：跳过它继续往后找，不影响已经得到的 final_answer。
+				pos++
+				continue
 			}
 			pos = n
 		case strings.HasPrefix(content[pos:], "<final_answer>"):
-			raw, _, err := readBlock(pos, "final_answer")
+			raw, next, err := readBlock(pos, "final_answer")
 			if err != nil {
 				return TaggedOutput{}, err
 			}
-			finalAnswer = strings.TrimSpace(raw)
-			hasFinal = true
-			pos = n
+			finalAnswer, hasFinal = strings.TrimSpace(raw), true
+			afterFinal, pos = true, next
 		case isSpace(content[pos]):
 			pos++
 		default:
@@ -385,6 +405,7 @@ type TaggedStreamParser struct {
 	openBlock      TaggedBlockType
 	textBuf        strings.Builder
 	inFinal        bool
+	afterFinal     bool
 	inToolJSON     bool
 	toolTag        string
 	toolBuf        strings.Builder
@@ -412,7 +433,9 @@ func (p *TaggedStreamParser) Finish() ([]TaggedStreamEvent, error) {
 			p.tagBuf.Reset()
 		}
 		if p.inToolJSON {
-			p.appendText(&events, "<"+p.toolTag+">"+p.toolBuf.String())
+			if !p.afterFinal {
+				p.appendText(&events, "<"+p.toolTag+">"+p.toolBuf.String())
+			}
 			p.inToolJSON = false
 		}
 	}
@@ -466,6 +489,9 @@ func (p *TaggedStreamParser) emitRaw(events *[]TaggedStreamEvent, text string) {
 		p.toolBuf.WriteString(text)
 		return
 	}
+	if p.afterFinal {
+		return
+	}
 	p.appendText(events, text)
 }
 
@@ -480,6 +506,11 @@ func (p *TaggedStreamParser) handleTag(events *[]TaggedStreamEvent, tag string) 
 	}
 	if p.textMode == BlockThinking && tag != "</think>" {
 		p.appendText(events, tag)
+		return
+	}
+	if p.afterFinal && !p.inToolJSON && tag != "<tool_call>" && tag != "<tool_calls>" {
+		// final_answer 之后只放行工具调用：其它标签直接丢弃，不能因此结束响应，
+		// 否则后面紧跟的工具调用会被丢掉。标签之间的文字由 emitRaw 丢弃。
 		return
 	}
 	switch tag {
@@ -497,7 +528,7 @@ func (p *TaggedStreamParser) handleTag(events *[]TaggedStreamEvent, tag string) 
 		if p.inFinal {
 			p.closeBlock(events)
 			p.inFinal = false
-			p.terminalClosed = true
+			p.afterFinal = true
 		} else {
 			p.appendText(events, tag)
 		}
@@ -535,7 +566,9 @@ func (p *TaggedStreamParser) finishToolJSON(events *[]TaggedStreamEvent, single 
 		calls, err = parseToolCallsBlock(raw)
 	}
 	if err != nil {
-		p.appendText(events, openTag+raw+closeTag)
+		if !p.afterFinal {
+			p.appendText(events, openTag+raw+closeTag)
+		}
 		return
 	}
 	p.ensureStarted(events)

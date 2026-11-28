@@ -51,6 +51,11 @@ func CaptureAccountUsage(body io.ReadCloser, record *repository.UsageRecord, inp
 					Text        string `json:"text"`
 					Thinking    string `json:"thinking"`
 					PartialJSON string `json:"partial_json"`
+					// Summary 来自 thinking_summary_delta 事件，StopReason 来自 message_delta 事件。
+					Summary struct {
+						Summary string `json:"summary"`
+					} `json:"summary"`
+					StopReason string `json:"stop_reason"`
 				} `json:"delta"`
 			}
 			if err := json.Unmarshal(decoder.Event().Data, &event); err != nil {
@@ -66,8 +71,12 @@ func CaptureAccountUsage(body io.ReadCloser, record *repository.UsageRecord, inp
 				switch event.Delta.Type {
 				case "text_delta":
 					output.WriteString(event.Delta.Text)
-				case "thinking_delta":
+				case "thinking_delta", "thinking_summary_delta":
+					// 思考摘要也会作为思考文本输出给客户端，同样计入思考 token。
 					thinking.WriteString(event.Delta.Thinking)
+					if event.Delta.Type == "thinking_summary_delta" {
+						thinking.WriteString(event.Delta.Summary.Summary)
+					}
 				case "input_json_delta":
 					output.WriteString(event.Delta.PartialJSON)
 				}
@@ -76,6 +85,11 @@ func CaptureAccountUsage(body io.ReadCloser, record *repository.UsageRecord, inp
 				}
 			case "content_block_stop":
 				flush()
+			case "message_delta":
+				// 上游拒绝的回复在上层按失败处理，这里不能记成成功。
+				if event.Delta.StopReason == "refusal" {
+					failed = true
+				}
 			case "message_stop":
 				completed = true
 			case "error":

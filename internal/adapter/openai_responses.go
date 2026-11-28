@@ -265,14 +265,22 @@ func responsesToolNonStream(c *gin.Context, model string, prompt service.Prompt)
 	id := "resp_" + shortID()
 	created := time.Now().Unix()
 	if parsed.IsToolCall() {
-		output := make([]gin.H, 0, len(parsed.ToolCalls))
+		output, text := make([]gin.H, 0, len(parsed.ToolCalls)+1), ""
+		if strings.TrimSpace(parsed.FinalAnswer) != "" {
+			// 调用工具前留给用户的话作为 message 项，排在 function_call 之前；空的 final_answer 不算。
+			output = append(output, gin.H{
+				"id": "msg_" + shortID(), "type": "message", "status": "completed",
+				"role": "assistant", "content": []gin.H{{"type": "output_text", "text": parsed.FinalAnswer, "annotations": []any{}}},
+			})
+			text = parsed.FinalAnswer
+		}
 		for _, tc := range parsed.ToolCalls {
 			output = append(output, functionCallItem(newToolCallID(), tc.Name, argsJSON(tc.Arguments)))
 		}
 		out := gin.H{
 			"id": id, "object": "response", "created_at": created, "status": "completed",
 			"model": model, "error": nil, "incomplete_details": nil,
-			"output": output, "output_text": "",
+			"output": output, "output_text": text,
 			"parallel_tool_calls": true, "tool_choice": "auto", "tools": []any{},
 			"text":  gin.H{"format": gin.H{"type": "text"}},
 			"usage": gin.H{"input_tokens": usage.InputTokens, "output_tokens": usage.OutputTokens + usage.ThinkingTokens, "total_tokens": usage.InputTokens + usage.OutputTokens + usage.ThinkingTokens},

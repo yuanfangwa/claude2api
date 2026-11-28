@@ -260,9 +260,13 @@ func openAIToolNonStream(c *gin.Context, model string, prompt service.Prompt) {
 				},
 			})
 		}
-		if parsed.Thinking != "" {
+		switch {
+		case strings.TrimSpace(parsed.FinalAnswer) != "":
+			// 调用工具前留给用户的话与 thinking 一起放进 content；空的 final_answer 不算。
+			message["content"] = formatOpenAITaggedAnswer(parsed)
+		case parsed.Thinking != "":
 			message["content"] = "<think>" + parsed.Thinking + "</think>"
-		} else {
+		default:
 			message["content"] = nil
 		}
 		message["tool_calls"] = toolCalls

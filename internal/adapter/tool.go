@@ -35,7 +35,8 @@ func buildToolPrompt(messages []Message, tools []map[string]any, parallel bool) 
 			parts = append(parts, fmt.Sprintf("Verbatim JSON-string result from tool call_id=%s:\n<tool_result_json>%s</tool_result_json>", message.ToolCallID, result))
 		}
 	}
-	return service.Prompt{Text: strings.Join(parts, "\n\n")}
+	// 走到这里说明请求自带客户端工具，上游请求据此关闭网页版内置工具。
+	return service.Prompt{Text: strings.Join(parts, "\n\n"), ClientTools: true}
 }
 
 func toolChoiceInstruction(raw json.RawMessage) string {
@@ -217,6 +218,7 @@ func runTaggedStream(endpoint, model string, prompt service.Prompt, onEvent func
 			onEvent(ev)
 		}
 	}
+	err = rejectEmptyUpstream(err, firstSeen)
 	usage := logCompletion(endpoint, model, true, prompt, raw, res, err, start, firstTokenMs)
 	return raw, usage, err
 }

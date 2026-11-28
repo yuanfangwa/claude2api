@@ -109,6 +109,17 @@ func sanitizeSystemPrompt(text string) string {
 	return strings.TrimSpace(text)
 }
 
+const emptyUpstreamTextMessage = "上游没有返回任何文本内容"
+
+// rejectEmptyUpstream 在上游没有返回任何文本时给出错误：这时上游没有留下可用的回复，
+// 不能输出一条空的。upstreamText 表示上游是否返回过文本。
+func rejectEmptyUpstream(err error, upstreamText bool) error {
+	if err != nil || upstreamText {
+		return err
+	}
+	return &service.CompletionError{StatusCode: http.StatusBadGateway, Err: errors.New(emptyUpstreamTextMessage)}
+}
+
 func runAndCollect(endpoint, model string, stream bool, prompt service.Prompt, emit func(string)) (string, repository.TextUsage, error) {
 	start := time.Now()
 	firstTokenMs := int64(0)
@@ -128,10 +139,16 @@ func runAndCollect(endpoint, model string, stream bool, prompt service.Prompt, e
 			emit(text)
 		}
 	}
+	// 以过滤前的原始输出判断上游是否返回过文本：停止词把正文全部截掉不算空输出。
+	upstreamText := false
 	res, err := runner.Complete(model, prompt, func(text string) {
+		if text != "" {
+			upstreamText = true
+		}
 		write(filter.push(text, false))
 	})
 	write(filter.push("", true))
+	err = rejectEmptyUpstream(err, upstreamText)
 	text := output.String()
 	usage := logCompletion(endpoint, model, stream, prompt, text, res, err, start, firstTokenMs)
 	return text, usage, err

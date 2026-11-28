@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -67,6 +68,12 @@ func pickAPIAccount(model string) *repository.Account {
 
 // delConvSem 限制后台删会话并发。
 var delConvSem = make(chan struct{}, 8)
+
+// conversationCleanupDue 判断一次发送结束后是否清理已创建的会话：成功，或上游拒绝了本次回复
+// （拒绝同样不留半截会话）；其它失败沿用原有行为。
+func conversationCleanupDue(err error) bool {
+	return err == nil || errors.Is(err, ErrUpstreamRefusal)
+}
 
 // Dispatcher 是当前 Claude.ai 号池的对话实现。
 type Dispatcher struct{}
@@ -164,7 +171,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 		if code == 429 {
 			lease.ready = false
 		}
-		if s.ChatDelete && err == nil {
+		if s.ChatDelete && conversationCleanupDue(err) {
 			cl, cid := client, convID
 			go func() {
 				select {

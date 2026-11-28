@@ -55,10 +55,20 @@ type SseEvent struct {
 		Type string `json:"type"`
 	} `json:"content_block"`
 	Delta struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		Thinking    string `json:"thinking"`
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Thinking string `json:"thinking"`
+		// Summary 是 thinking_summary_delta 事件携带的思考摘要。
+		Summary struct {
+			Summary string `json:"summary"`
+		} `json:"summary"`
 		PartialJSON string `json:"partial_json"`
+		// StopReason 与 StopDetails 来自 message_delta 事件；refusal 表示上游拒绝了本次回复。
+		StopReason  string `json:"stop_reason"`
+		StopDetails struct {
+			Category    string `json:"category"`
+			Explanation string `json:"explanation"`
+		} `json:"stop_details"`
 	} `json:"delta"`
 	Error struct {
 		Message string `json:"message"`
@@ -71,6 +81,9 @@ type Prompt struct {
 	Images      []string
 	RawRequest  json.RawMessage
 	ForceInline bool
+	// ClientTools 表示请求自带客户端工具，此时上游请求不带网页版内置工具
+	// （Artifacts、REPL、联网搜索）：客户端用不上这些内置工具的结果。
+	ClientTools bool
 	MaxTokens   int
 	Temperature *float64
 	TopP        *float64

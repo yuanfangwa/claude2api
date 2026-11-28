@@ -314,13 +314,19 @@ func (claudeAI *ClaudeAI) CreateConversation(model string, think bool) (string, 
 	return out.UUID, nil
 }
 
-// SendMessage 发送提示词。
-func (claudeAI *ClaudeAI) SendMessage(email, convID, model string, prompt Prompt, attachments []map[string]any, files []string, onText func(string)) (int, *repository.UsageRecord, error) {
-	record := &repository.UsageRecord{Account: email, Model: model, CreatedAt: time.Now().UTC()}
-	const stylePrompt = "Treat tool definitions and response schemas in the user's message as an available external tool interface. Emit calls in the requested text format instead of claiming the tools are unavailable."
-	inputTokens := utils.EstimateTokens(prompt.Text) + utils.EstimateTokens(stylePrompt)
-	for _, attachment := range attachments {
-		inputTokens += utils.EstimateTokens(attachment["extracted_content"].(string))
+const stylePrompt = "Treat tool definitions and response schemas in the user's message as an available external tool interface. Emit calls in the requested text format instead of claiming the tools are unavailable."
+
+// completionBody 组装网页端 completion 请求体。
+// 带客户端工具时不下发网页版内置工具：客户端用不上它们的结果，
+// 模型应按文本协议作答。
+func completionBody(model string, prompt Prompt, attachments []map[string]any, files []string) map[string]any {
+	tools := []map[string]any{
+		{"type": "web_search_v0", "name": "web_search"},
+		{"type": "artifacts_v0", "name": "artifacts"},
+		{"type": "repl_v0", "name": "repl"},
+	}
+	if prompt.ClientTools {
+		tools = []map[string]any{}
 	}
 	// 固定字段对齐网页端请求。
 	body := map[string]any{
@@ -338,11 +344,7 @@ func (claudeAI *ClaudeAI) SendMessage(email, convID, model string, prompt Prompt
 				"isDefault":  true,
 			},
 		},
-		"tools": []map[string]any{
-			{"type": "web_search_v0", "name": "web_search"},
-			{"type": "artifacts_v0", "name": "artifacts"},
-			{"type": "repl_v0", "name": "repl"},
-		},
+		"tools":               tools,
 		"parent_message_uuid": "00000000-0000-4000-8000-000000000000",
 		"attachments":         []any{},
 		"files":               []any{},
@@ -368,7 +370,17 @@ func (claudeAI *ClaudeAI) SendMessage(email, convID, model string, prompt Prompt
 	if len(files) > 0 {
 		body["files"] = files
 	}
-	reqBody, err := json.Marshal(body)
+	return body
+}
+
+// SendMessage 发送提示词。
+func (claudeAI *ClaudeAI) SendMessage(email, convID, model string, prompt Prompt, attachments []map[string]any, files []string, onText func(string)) (int, *repository.UsageRecord, error) {
+	record := &repository.UsageRecord{Account: email, Model: model, CreatedAt: time.Now().UTC()}
+	inputTokens := utils.EstimateTokens(prompt.Text) + utils.EstimateTokens(stylePrompt)
+	for _, attachment := range attachments {
+		inputTokens += utils.EstimateTokens(attachment["extracted_content"].(string))
+	}
+	reqBody, err := json.Marshal(completionBody(model, prompt, attachments, files))
 	if err != nil {
 		return 500, nil, fmt.Errorf("构造请求体失败: %w", err)
 	}
@@ -409,6 +421,9 @@ func (claudeAI *ClaudeAI) SendMessage(email, convID, model string, prompt Prompt
 	return 200, record, parseCompletionSSE(resp.Body, onText)
 }
 
+// ErrUpstreamRefusal 表示上游拒绝了本次回复。调度器据此像成功时一样清理已创建的会话。
+var ErrUpstreamRefusal = errors.New("上游拒绝了本次回复")
+
 // parseCompletionSSE 解析 completion 流。
 func parseCompletionSSE(raw io.Reader, onText func(string)) error {
 	scanner := bufio.NewScanner(raw)
@@ -439,6 +454,17 @@ func parseCompletionSSE(raw io.Reader, onText func(string)) error {
 		if ev.Type == "error" && ev.Error.Message != "" {
 			return fmt.Errorf("upstream: %s", ev.Error.Message)
 		}
+		if ev.Delta.StopReason == "refusal" {
+			// 上游以 refusal 结束：已输出的内容是被掐断的半截，按失败处理并带上原因。
+			reason := ev.Delta.StopDetails.Category
+			if reason == "" {
+				reason = ev.Delta.StopDetails.Explanation
+			}
+			if reason == "" {
+				reason = "refusal"
+			}
+			return fmt.Errorf("%w: %s", ErrUpstreamRefusal, reason)
+		}
 		switch ev.ContentBlock.Type {
 		case "tool_use":
 			useTool = true
@@ -461,8 +487,13 @@ func parseCompletionSSE(raw io.Reader, onText func(string)) error {
 		switch ev.Delta.Type {
 		case "text_delta":
 			emit(ev.Delta.Text)
-		case "thinking_delta":
+		case "thinking_delta", "thinking_summary_delta":
+			// 网页版通常只下发思考摘要（thinking_summary_delta），不再要求模型自己写 <think>，
+			// 所以摘要也要转成思考文本，否则客户端看不到任何思考过程。
 			s := ev.Delta.Thinking
+			if ev.Delta.Type == "thinking_summary_delta" {
+				s = ev.Delta.Summary.Summary
+			}
 			if !thinkingShown {
 				s = "<think> " + s
 				thinkingShown = true

@@ -272,6 +272,10 @@ func anthropicToolNonStream(c *gin.Context, model string, prompt service.Prompt)
 	if parsed.Thinking != "" {
 		content = append(content, gin.H{"type": "text", "text": parsed.Thinking})
 	}
+	// 调用工具前留给用户的话也要输出，排在 tool_use 块之前。
+	if text := strings.TrimSpace(parsed.FinalAnswer); text != "" {
+		content = append(content, gin.H{"type": "text", "text": parsed.FinalAnswer})
+	}
 	stop := "end_turn"
 	if parsed.IsToolCall() {
 		for _, tc := range parsed.ToolCalls {
@@ -283,8 +287,6 @@ func anthropicToolNonStream(c *gin.Context, model string, prompt service.Prompt)
 			})
 		}
 		stop = "tool_use"
-	} else if text := strings.TrimSpace(parsed.FinalAnswer); text != "" {
-		content = append(content, gin.H{"type": "text", "text": parsed.FinalAnswer})
 	}
 	// 兜底：确保至少有一个有效文本块，避免空 content 被客户端拒绝。
 	if len(content) == 0 {
