@@ -11,10 +11,13 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"claude2api/internal/repository"
@@ -147,54 +150,120 @@ func (claudeAI *ClaudeAI) GetUserInfo() (*UserInfo, error) {
 	return info, nil
 }
 
+// 上传传输层重试：代理出口或边缘节点偶发断流（EOF/连接重置/HTTP2 流错误）
+// 在图片这类大 body 请求上更易出现；重试并重建请求即可恢复，退避极短，
+// 只覆盖单次竞态（如复用了已被对端关闭的 keep-alive 连接）。
+const uploadMaxAttempts = 3
+
+// uploadRetryBaseDelay 是单图上传重试的退避基数（线性 1x/2x）。用 var 是
+// 为让测试可把退避压缩到毫秒级。
+var uploadRetryBaseDelay = 300 * time.Millisecond
+
+// isTransientTransportError 判断错误是否为值得重试的传输层瞬时故障。
+// TLS 证书、业务性错误重试无意义，返回 false。
+func isTransientTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "EOF") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "stream error") ||
+		strings.Contains(msg, "PROTOCOL_ERROR") ||
+		strings.Contains(msg, "Client.Timeout") ||
+		strings.Contains(msg, "use of closed network connection")
+}
+
 // UploadFile 将适配层准备好的 Base64 图片上传到 Claude.ai。
 func (claudeAI *ClaudeAI) UploadFile(images []string) ([]string, error) {
 	out := make([]string, 0, len(images))
 	for _, image := range images {
-		raw, err := base64.StdEncoding.DecodeString(image)
+		fileUUID, err := claudeAI.uploadOne(image)
 		if err != nil {
-			return out, fmt.Errorf("图片 Base64 无效: %w", err)
+			return out, err
 		}
+		if fileUUID != "" {
+			out = append(out, fileUUID)
+		}
+	}
+	return out, nil
+}
 
-		buf := &bytes.Buffer{}
-		w := multipart.NewWriter(buf)
-		fw, err := w.CreateFormFile("file", "image")
-		if err != nil {
-			return out, fmt.Errorf("构造上传表单失败: %w", err)
-		}
-		if _, err := fw.Write(raw); err != nil {
-			return out, fmt.Errorf("写入上传内容失败: %w", err)
-		}
-		_ = w.Close()
+// uploadOne 上传单张图片。body 是一次性 reader，每次尝试都用原始字节
+// 重建请求——复用旧请求会把空 body 发给上游。
+func (claudeAI *ClaudeAI) uploadOne(image string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(image)
+	if err != nil {
+		return "", fmt.Errorf("图片 Base64 无效: %w", err)
+	}
 
-		req, err := claudeAI.request(fhttp.MethodPost, fmt.Sprintf("%s/api/%s/upload", claudeAIBaseURL, claudeAI.orgUUID), buf)
-		if err != nil {
-			return out, fmt.Errorf("构造请求失败: %w", err)
+	buf := &bytes.Buffer{}
+	w := multipart.NewWriter(buf)
+	fw, err := w.CreateFormFile("file", "image")
+	if err != nil {
+		return "", fmt.Errorf("构造上传表单失败: %w", err)
+	}
+	if _, err := fw.Write(raw); err != nil {
+		return "", fmt.Errorf("写入上传内容失败: %w", err)
+	}
+	_ = w.Close()
+	contentType := w.FormDataContentType()
+	uploadURL := fmt.Sprintf("%s/api/%s/upload", claudeAIBaseURL, claudeAI.orgUUID)
+
+	var lastErr error
+	for attempt := 0; attempt < uploadMaxAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(uploadRetryBaseDelay * time.Duration(attempt))
 		}
-		req.Header.Set("content-type", w.FormDataContentType())
+		req, err := claudeAI.request(fhttp.MethodPost, uploadURL, bytes.NewReader(buf.Bytes()))
+		if err != nil {
+			return "", fmt.Errorf("构造请求失败: %w", err)
+		}
+		req.Header.Set("content-type", contentType)
 		req.Header.Set("referer", claudeAIBaseURL+"/new")
 
 		resp, err := claudeAI.client.Do(req)
 		if err != nil {
-			return out, fmt.Errorf("上传文件失败: %w", err)
+			if !isTransientTransportError(err) {
+				return "", fmt.Errorf("上传文件失败: %w", err)
+			}
+			lastErr = fmt.Errorf("上传文件失败: %w", err)
+			slog.Warn("[ClaudeAI] 上传传输层错误，准备重试", "attempt", attempt+1, "err", err)
+			continue
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			return out, fmt.Errorf("读取响应体失败: %w", err)
+			if isTransientTransportError(err) {
+				lastErr = fmt.Errorf("读取上传响应失败: %w", err)
+				slog.Warn("[ClaudeAI] 上传响应中断，准备重试", "attempt", attempt+1, "err", err)
+				continue
+			}
+			return "", fmt.Errorf("读取响应体失败: %w", err)
 		}
 		if resp.StatusCode != fhttp.StatusOK {
-			return out, fmt.Errorf("上传文件 HTTP %d: %s", resp.StatusCode, utils.Truncate(string(body), 200))
+			return "", fmt.Errorf("上传文件 HTTP %d: %s", resp.StatusCode, utils.Truncate(string(body), 200))
 		}
 
 		var r struct {
 			FileUUID string `json:"file_uuid"`
 		}
 		if err := json.Unmarshal(body, &r); err == nil && r.FileUUID != "" {
-			out = append(out, r.FileUUID)
+			return r.FileUUID, nil
 		}
+		// 与原行为一致：响应不含 file_uuid 时静默跳过该图，不视为失败。
+		return "", nil
 	}
-	return out, nil
+	return "", lastErr
 }
 
 // DeleteConversation 删除会话。

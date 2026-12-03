@@ -146,8 +146,10 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 		if len(prompt.Images) > 0 {
 			uploaded, err := client.UploadFile(prompt.Images)
 			if err != nil {
+				lastErr = err
+				slog.Warn("[API] 图片上传失败，换号重试", "email", email, "err", err)
 				lease.Unlock()
-				return res, &CompletionError{StatusCode: 400, Err: fmt.Errorf("图片上传失败: %w", err)}
+				continue
 			}
 			files = uploaded
 		}
