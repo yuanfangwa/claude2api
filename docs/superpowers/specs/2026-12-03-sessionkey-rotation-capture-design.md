@@ -11,7 +11,7 @@ claude.ai 服务端会主动轮换 sessionKey（cookie 载体有效期约 28 天
 ## 目标 / 非目标 / 反目标
 
 - **目标**：全响应点捕获轮换；替换前必须校验（用户明确要求）；落库后下次请求自动生效。
-- **非目标**：不做管理界面改动（仅日志）；轮换捕获不附带刷新套餐/模型（周期监控已有）；不做 sessionKey→OAuth 路径。
+- **非目标**：不做管理界面改动（仅日志）；轮换捕获不附带刷新套餐/模型（周期监控已有）；不做 sessionKey→OAuth 路径；管理端导入验证路径不捕获轮换（导入时账号尚不存在，候选无处校验持久化）。
 - **反目标**：不允许未经校验的 key 覆盖存储；不允许完整 key 出现在日志中。
 
 ## 约束
@@ -37,7 +37,7 @@ claude.ai 服务端会主动轮换 sessionKey（cookie 载体有效期约 28 天
    - 要求 200 **且返回 email 与账号一致**方为有效；
    - 有效 → 条件更新 `account.Cookies["sessionKey"]`（仅当存储值仍 ≠ 候选值，防乱序）→ 删除 `apiClients[email]` 缓存条目（`clientFor` 下次自动以新 key 重建）→ info 级日志（key 打码）；
    - 无效 → 告警日志，存储不动。
-3. **装配**：`NewClaudeAI` 内部装配 wrapper；dispatcher、管理端验证、`RefreshAccount` 三处使用方自动受益。
+3. **装配**：`NewClaudeAI` 内部装配 wrapper；dispatcher 与 `RefreshAccount` 两处使用方自动受益。管理端导入验证路径（`handler/admin.go` 以 key 为 identity 的 `GetUserInfo`）为**非目标**：导入时账号尚不存在，即便捕获到轮换，候选也无处校验与落库。
 4. **已知边界**：轮换落库前的在途请求仍用旧 key；若旧 key 立即失效，该次请求失败一次，由现有错误处理兜底；旧 key 到新 key 的切换窗口为单次请求粒度。
 
 ## 留给实现者的

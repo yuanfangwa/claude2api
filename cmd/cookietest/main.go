@@ -49,15 +49,10 @@ func dumpResp(label string, resp *fhttp.Response, sentKey string) {
 	for _, sc := range resp.Header.Values("Set-Cookie") {
 		// 解析出 cookie 名和值（值截断）
 		name := sc
-		for i := 0; i < len(sc); i++ {
-			if sc[i] == '=' {
-				name = sc[:i]
-				break
-			}
-		}
 		value := ""
 		rest := sc
 		if i := indexByte(sc, '='); i >= 0 {
+			name = sc[:i]
 			if j := indexByte(sc[i:], ';'); j >= 0 {
 				value = sc[i+1 : i+j]
 				rest = sc[i+j+1:]
@@ -102,13 +97,13 @@ func main() {
 
 	client := newClient(key, proxy)
 	headers := map[string]string{
-		"user-agent":         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
-		"accept":             "application/json",
-		"accept-language":    "en-US,en;q=0.9",
-		"sec-fetch-dest":     "empty",
-		"sec-fetch-mode":     "cors",
-		"sec-fetch-site":     "same-origin",
-		"referer":            baseURL + "/new",
+		"user-agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+		"accept":          "application/json",
+		"accept-language": "en-US,en;q=0.9",
+		"sec-fetch-dest":  "empty",
+		"sec-fetch-mode":  "cors",
+		"sec-fetch-site":  "same-origin",
+		"referer":         baseURL + "/new",
 	}
 
 	for _, path := range []string{"/api/account", "/api/organizations", "/new"} {
@@ -135,6 +130,5 @@ func main() {
 		resp.Body.Close()
 	}
 
-	// 请求完成后检查 jar 里 sessionKey 的最终值
 	fmt.Println("\n=== 结束 ===")
 }

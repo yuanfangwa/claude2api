@@ -41,12 +41,13 @@ type ClaudeAI struct {
 	thinking bool
 }
 
-// NewClaudeAI 构造 Claude Web 客户端。
-func NewClaudeAI(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeAI {
+// newUnderlyingClient 构造注入 sessionKey 的底层 HTTP 客户端（jar、Chrome_146 档案、
+// 指定超时、代理）。构造失败时回退裸客户端，保持既有容错行为。
+func newUnderlyingClient(sessionKey, proxy string, timeoutSeconds int) tlsclient.HttpClient {
 	jar, _ := cookiejar.New(nil)
 	client, err := tlsclient.NewHttpClient(tlsclient.NewNoopLogger(),
 		tlsclient.WithClientProfile(profiles.Chrome_146),
-		tlsclient.WithTimeoutSeconds(3000),
+		tlsclient.WithTimeoutSeconds(timeoutSeconds),
 		tlsclient.WithCookieJar(jar),
 		tlsclient.WithInsecureSkipVerify(),
 	)
@@ -57,9 +58,15 @@ func NewClaudeAI(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeA
 		_ = client.SetProxy(proxy)
 	}
 	if u, parseErr := url.Parse(claudeAIBaseURL); parseErr == nil {
-		client.SetCookies(u, []*fhttp.Cookie{{Name: "sessionKey", Value: sessionKey, Domain: "claude.ai"}})
+		client.SetCookies(u, []*fhttp.Cookie{{Name: sessionKeyName, Value: sessionKey, Domain: "claude.ai"}})
 	}
-	return newClaudeAIWithClient(client, sessionKey, proxy, identity, orgUUID...)
+	return client
+}
+
+// NewClaudeAI 构造 Claude Web 客户端。
+func NewClaudeAI(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeAI {
+	// 3000s 超时维持生产行为不变；校验等短生命周期场景应传更短超时。
+	return newClaudeAIWithClient(newUnderlyingClient(sessionKey, proxy, 3000), sessionKey, proxy, identity, orgUUID...)
 }
 
 // newClaudeAIWithClient 以给定底层客户端装配 ClaudeAI，外层包轮换捕获包装器。
