@@ -37,6 +37,13 @@ func clientFor(acct *repository.Account, proxy string) *accountClient {
 	return client
 }
 
+// invalidateCachedClient 丢弃指定账号的缓存客户端，下次按存储的 sessionKey 重建。
+func invalidateCachedClient(email string) {
+	apiIndexLock.Lock()
+	defer apiIndexLock.Unlock()
+	delete(apiClients, email)
+}
+
 // pickAPIAccount 轮询可用账号。
 func pickAPIAccount(model string) *repository.Account {
 	accounts := repository.LoadAccounts()

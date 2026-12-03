@@ -3,11 +3,14 @@ package service
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	fhttp "github.com/bogdanfinn/fhttp"
 	tlsclient "github.com/bogdanfinn/tls-client"
+
+	"claude2api/internal/repository"
 )
 
 func respWithCookie(status int, setCookies ...string) *fhttp.Response {
@@ -111,4 +114,99 @@ func TestRotationAwareClientPassthrough(t *testing.T) {
 	if err != nil || string(body) != "SSE-DATA" {
 		t.Fatalf("body 应原样可读，body=%q err=%v", body, err)
 	}
+}
+
+func testRepositoryDB(t *testing.T) {
+	t.Helper()
+	if err := repository.InitDBAt(filepath.Join(t.TempDir(), "test.db")); err != nil {
+		t.Fatalf("初始化测试数据库失败: %v", err)
+	}
+}
+
+func seedClientCache(email, key string) {
+	apiIndexLock.Lock()
+	apiClients[email] = &accountClient{sessionKey: key}
+	apiIndexLock.Unlock()
+}
+
+func cachedClientKey(email string) (string, bool) {
+	apiIndexLock.Lock()
+	defer apiIndexLock.Unlock()
+	c, ok := apiClients[email]
+	if !ok {
+		return "", false
+	}
+	return c.sessionKey, true
+}
+
+func TestValidateAndSwapSessionKey(t *testing.T) {
+	const email = "a@example.com"
+	setup := func(t *testing.T, currentKey string) *[]string {
+		t.Helper()
+		testRepositoryDB(t)
+		if err := repository.UpsertAccount(&repository.Account{
+			Email:   email,
+			Cookies: map[string]string{"sessionKey": currentKey},
+		}); err != nil {
+			t.Fatalf("造数失败: %v", err)
+		}
+		origValidate, origStart := validateSessionKey, startRotationCheck
+		t.Cleanup(func() { validateSessionKey, startRotationCheck = origValidate, origStart })
+		validated := &[]string{}
+		validateSessionKey = func(key, proxy, identity string) (*UserInfo, error) {
+			*validated = append(*validated, key)
+			return &UserInfo{Email: identity}, nil
+		}
+		return validated
+	}
+
+	t.Run("校验通过则替换并清缓存", func(t *testing.T) {
+		validated := setup(t, "sk-ant-sid01-OLD")
+		seedClientCache(email, "sk-ant-sid01-OLD")
+		validateAndSwapSessionKey(email, "", "sk-ant-sid01-NEWNEW")
+		acct := repository.AccountByEmail(email)
+		if SessionKey(acct) != "sk-ant-sid01-NEWNEW" {
+			t.Fatalf("应已替换为新 key，得到 %q", SessionKey(acct))
+		}
+		if _, still := cachedClientKey(email); still {
+			t.Fatalf("缓存客户端应被清除")
+		}
+		if len(*validated) != 1 || (*validated)[0] != "sk-ant-sid01-NEWNEW" {
+			t.Fatalf("应恰好校验一次候选 key，得到 %v", *validated)
+		}
+	})
+	t.Run("email不一致拒绝替换", func(t *testing.T) {
+		setup(t, "sk-ant-sid01-OLD")
+		validateSessionKey = func(string, string, string) (*UserInfo, error) { return &UserInfo{Email: "other@example.com"}, nil }
+		validateAndSwapSessionKey(email, "", "sk-ant-sid01-NEWNEW")
+		if got := SessionKey(repository.AccountByEmail(email)); got != "sk-ant-sid01-OLD" {
+			t.Fatalf("应保留原 key，得到 %q", got)
+		}
+	})
+	t.Run("校验出错保留原值", func(t *testing.T) {
+		setup(t, "sk-ant-sid01-OLD")
+		validateSessionKey = func(string, string, string) (*UserInfo, error) { return nil, errors.New("HTTP 403") }
+		validateAndSwapSessionKey(email, "", "sk-ant-sid01-NEWNEW")
+		if got := SessionKey(repository.AccountByEmail(email)); got != "sk-ant-sid01-OLD" {
+			t.Fatalf("应保留原 key，得到 %q", got)
+		}
+	})
+	t.Run("候选与存储相同不校验", func(t *testing.T) {
+		validated := setup(t, "sk-ant-sid01-OLD")
+		validateAndSwapSessionKey(email, "", "sk-ant-sid01-OLD")
+		if len(*validated) != 0 {
+			t.Fatalf("同值不应触发校验，得到 %v", *validated)
+		}
+	})
+	t.Run("账号不存在静默放弃", func(t *testing.T) {
+		testRepositoryDB(t)
+		validated := &[]string{}
+		orig := validateSessionKey
+		validateSessionKey = func(key, proxy, identity string) (*UserInfo, error) { *validated = append(*validated, key); return &UserInfo{Email: identity}, nil }
+		t.Cleanup(func() { validateSessionKey = orig })
+		validateAndSwapSessionKey("ghost@example.com", "", "sk-ant-sid01-NEWNEW")
+		if len(*validated) != 0 {
+			t.Fatalf("无账号不应校验，得到 %v", *validated)
+		}
+	})
 }

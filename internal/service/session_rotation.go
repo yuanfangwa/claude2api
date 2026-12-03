@@ -1,10 +1,14 @@
 package service
 
 import (
+	"log/slog"
 	"strings"
+	"sync"
 
 	fhttp "github.com/bogdanfinn/fhttp"
 	tlsclient "github.com/bogdanfinn/tls-client"
+
+	"claude2api/internal/repository"
 )
 
 // rotatedSessionKeyFromResponse 从上游响应的 Set-Cookie 中提取轮换后的 sessionKey。
@@ -36,4 +40,57 @@ func (c *rotationAwareClient) Do(req *fhttp.Request) (*fhttp.Response, error) {
 		}
 	}
 	return resp, err
+}
+
+// validateSessionKey 校验候选 sessionKey 是否真实有效，测试中可替换。
+var validateSessionKey = func(sessionKey, proxy, identity string) (*UserInfo, error) {
+	return NewClaudeAI(sessionKey, proxy, identity).GetUserInfo()
+}
+
+// startRotationCheck 触发后台校验，测试中可替换为同步桩。
+var startRotationCheck = func(email, proxy, candidate string) {
+	go validateAndSwapSessionKey(email, proxy, candidate)
+}
+
+// rotationLocks 按 email 串行化校验替换，防止并发重复校验与乱序覆盖。
+var rotationLocks sync.Map
+
+// validateAndSwapSessionKey 校验候选 sessionKey：有效且归属同一账号才替换存储。
+// 替换前先与存储值比对（相同则跳过），失败路径一律保留原值并记告警日志。
+func validateAndSwapSessionKey(email, proxy, candidate string) {
+	if !strings.HasPrefix(candidate, "sk-ant-") {
+		return
+	}
+	lock, _ := rotationLocks.LoadOrStore(email, &sync.Mutex{})
+	mutex := lock.(*sync.Mutex)
+	mutex.Lock()
+	defer mutex.Unlock()
+
+	account := repository.AccountByEmail(email)
+	if account == nil {
+		return
+	}
+	if SessionKey(account) == candidate {
+		return
+	}
+	info, err := validateSessionKey(candidate, proxy, email)
+	if err != nil || info == nil || info.Email == "" {
+		slog.Warn("[会话轮换] 新 sessionKey 校验失败，保留原值", "email", email, "err", err)
+		return
+	}
+	if info.Email != account.Email {
+		slog.Warn("[会话轮换] 新 sessionKey 归属不符，拒绝替换", "email", email, "rotated_email", info.Email)
+		return
+	}
+	if !repository.UpdateAccount(email, func(a *repository.Account) {
+		if a.Cookies == nil {
+			a.Cookies = map[string]string{}
+		}
+		a.Cookies["sessionKey"] = candidate
+	}) {
+		slog.Warn("[会话轮换] 持久化失败，保留原值", "email", email)
+		return
+	}
+	invalidateCachedClient(email)
+	slog.Info("[会话轮换] sessionKey 已轮换并持久化", "email", email)
 }
