@@ -210,3 +210,36 @@ func TestValidateAndSwapSessionKey(t *testing.T) {
 		}
 	})
 }
+
+func TestNewClaudeAIWiring(t *testing.T) {
+	inner := &fakeHTTPClient{resp: respWithCookie(200)}
+	var got struct {
+		email, proxy, candidate string
+	}
+	orig := startRotationCheck
+	startRotationCheck = func(email, proxy, candidate string) {
+		got = struct {
+			email, proxy, candidate string
+		}{email, proxy, candidate}
+	}
+	t.Cleanup(func() { startRotationCheck = orig })
+
+	ai := newClaudeAIWithClient(inner, "sk-ant-sid01-OLD", "http://127.0.0.1:7890", "a@example.com")
+	wrapped, ok := ai.client.(*rotationAwareClient)
+	if !ok {
+		t.Fatalf("client 应为 rotationAwareClient，得到 %T", ai.client)
+	}
+	inner.resp.Header.Add("Set-Cookie", "sessionKey=sk-ant-sid01-NEW")
+	req, _ := fhttp.NewRequest(fhttp.MethodGet, "https://claude.ai/api/account", nil)
+	if _, err := wrapped.Do(req); err != nil {
+		t.Fatalf("Do 不应出错: %v", err)
+	}
+	if got.email != "a@example.com" || got.proxy != "http://127.0.0.1:7890" || got.candidate != "sk-ant-sid01-NEW" {
+		t.Fatalf("回调参数不符: %+v", got)
+	}
+
+	real := NewClaudeAI("sk-ant-sid01-OLD", "", "a@example.com")
+	if _, ok := real.client.(*rotationAwareClient); !ok {
+		t.Fatalf("NewClaudeAI 也应装配 wrapper，得到 %T", real.client)
+	}
+}

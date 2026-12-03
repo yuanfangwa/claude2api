@@ -42,14 +42,28 @@ func (c *rotationAwareClient) Do(req *fhttp.Request) (*fhttp.Response, error) {
 	return resp, err
 }
 
-// validateSessionKey 校验候选 sessionKey 是否真实有效，测试中可替换。
-var validateSessionKey = func(sessionKey, proxy, identity string) (*UserInfo, error) {
+// validateSessionKey 校验候选 sessionKey 是否真实有效。测试接缝：可整体替换，
+// 为 nil 时回落到默认实现（包级变量不允许带形成环路的初始化器，故用 nil-seam）。
+var validateSessionKey func(sessionKey, proxy, identity string) (*UserInfo, error)
+
+func defaultValidateSessionKey(sessionKey, proxy, identity string) (*UserInfo, error) {
 	return NewClaudeAI(sessionKey, proxy, identity).GetUserInfo()
 }
 
-// startRotationCheck 触发后台校验，测试中可替换为同步桩。
-var startRotationCheck = func(email, proxy, candidate string) {
+// startRotationCheck 触发轮换校验。测试接缝：可替换为同步桩，nil 时默认异步执行。
+var startRotationCheck func(email, proxy, candidate string)
+
+func defaultStartRotationCheck(email, proxy, candidate string) {
 	go validateAndSwapSessionKey(email, proxy, candidate)
+}
+
+// dispatchRotationCheck 经接缝触发校验，未注入时走默认异步路径。
+func dispatchRotationCheck(email, proxy, candidate string) {
+	start := startRotationCheck
+	if start == nil {
+		start = defaultStartRotationCheck
+	}
+	start(email, proxy, candidate)
 }
 
 // rotationLocks 按 email 串行化校验替换，防止并发重复校验与乱序覆盖。
@@ -73,7 +87,11 @@ func validateAndSwapSessionKey(email, proxy, candidate string) {
 	if SessionKey(account) == candidate {
 		return
 	}
-	info, err := validateSessionKey(candidate, proxy, email)
+	validate := validateSessionKey
+	if validate == nil {
+		validate = defaultValidateSessionKey
+	}
+	info, err := validate(candidate, proxy, email)
 	if err != nil || info == nil || info.Email == "" {
 		slog.Warn("[会话轮换] 新 sessionKey 校验失败，保留原值", "email", email, "err", err)
 		return

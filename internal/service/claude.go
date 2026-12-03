@@ -59,7 +59,16 @@ func NewClaudeAI(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeA
 	if u, parseErr := url.Parse(claudeAIBaseURL); parseErr == nil {
 		client.SetCookies(u, []*fhttp.Cookie{{Name: "sessionKey", Value: sessionKey, Domain: "claude.ai"}})
 	}
-	claudeAI := &ClaudeAI{client: client, headers: BuildHeaders(identity), modeSet: true}
+	return newClaudeAIWithClient(client, sessionKey, proxy, identity, orgUUID...)
+}
+
+// newClaudeAIWithClient 以给定底层客户端装配 ClaudeAI，外层包轮换捕获包装器。
+func newClaudeAIWithClient(client tlsclient.HttpClient, sessionKey, proxy, identity string, orgUUID ...string) *ClaudeAI {
+	wrapped := &rotationAwareClient{HttpClient: client}
+	wrapped.onRotatedSessionKey = func(newValue string) {
+		dispatchRotationCheck(identity, proxy, newValue)
+	}
+	claudeAI := &ClaudeAI{client: wrapped, headers: BuildHeaders(identity), modeSet: true}
 	if len(orgUUID) > 0 {
 		claudeAI.orgUUID = orgUUID[0]
 	}
