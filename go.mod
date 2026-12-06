@@ -3,6 +3,7 @@ module claude2api
 go 1.25.0
 
 require (
+	github.com/RealAlexandreAI/json-repair v0.0.18
 	github.com/anthropics/anthropic-sdk-go v1.62.0
 	github.com/bogdanfinn/fhttp v0.6.8
 	github.com/bogdanfinn/tls-client v1.15.1

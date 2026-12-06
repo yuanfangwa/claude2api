@@ -309,6 +309,7 @@ func anthropicToolNonStream(c *gin.Context, model string, prompt service.Prompt)
 func anthropicToolStream(c *gin.Context, model string, prompt service.Prompt) {
 	stream := newMessageStream(c, model)
 	stopReason := "end_turn"
+	parseFailure := ""
 
 	_, usage, err := runTaggedStream("messages", model, prompt, func(ev TaggedStreamEvent) {
 		switch ev.Type {
@@ -330,12 +331,20 @@ func anthropicToolStream(c *gin.Context, model string, prompt service.Prompt) {
 			})
 			stream.delta(gin.H{"type": "input_json_delta", "partial_json": argsJSON(ev.Arguments)})
 			stream.close()
+		case EventParseFailure:
+			parseFailure = ev.Text
 		}
 	})
 	if err != nil {
 		// 始终新开一个 text 块承载错误信息，避免写入已关闭/非文本块。
 		stream.open(gin.H{"type": "text", "text": ""})
 		stream.delta(gin.H{"type": "text_delta", "text": "\n[错误] " + err.Error()})
+		stream.close()
+		stopReason = "error"
+	}
+	if parseFailure != "" {
+		stream.open(gin.H{"type": "text", "text": ""})
+		stream.delta(gin.H{"type": "text_delta", "text": "\n[错误] 上游工具调用 JSON 无法解析（" + parseFailure + "）"})
 		stream.close()
 		stopReason = "error"
 	}

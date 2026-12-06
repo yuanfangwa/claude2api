@@ -79,14 +79,24 @@ func TestStreamToolCallSplit(t *testing.T) {
 	}
 }
 
-// 工具块内 JSON 非法：降级为文本，不报错。
-func TestStreamBadToolJSONDegrade(t *testing.T) {
+// 工具块内 JSON 彻底无法解析（无工具名可辨认）：显式发出 parse_failure 事件，
+// 不再把协议原文当正文降级，假装成功。
+func TestStreamBadToolJSONSignalsParseFailure(t *testing.T) {
 	ev := feedAll(t, `<tool_calls>not json</tool_calls>`)
 	if hasToolCall(ev) {
 		t.Fatal("非法 JSON 不应产生工具调用")
 	}
-	if got := collectText(ev); got == "" {
-		t.Fatal("非法 JSON 应降级为文本")
+	if got := collectText(ev); strings.Contains(got, "not json") || strings.Contains(got, "<tool_calls>") {
+		t.Fatalf("协议原文不应作为正文透传: %q", got)
+	}
+	found := false
+	for _, e := range ev {
+		if e.Type == EventParseFailure && e.Text != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("应发出 parse_failure 事件")
 	}
 }
 

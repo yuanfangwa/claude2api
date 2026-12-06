@@ -1,0 +1,17 @@
+<final_answer>
+三种部署形态都已验证，行为符合预期，真实日志未被污染。
+
+| 形态 | 输出 | 退出码 |
+|---|---|---|
+| 正常 | 输出结果 | 0 |
+| 参数缺失 | 提示用法 | 2 |
+| 文件不存在 | 报错一次 | 3 |
+
+有两点没验证到：
+- config 子场景这次没测成。
+- 需要伪造服务端行为才能触发的路径。
+
+接下来先清理临时目录，再补测 config 场景。
+
+<tool_calls>[{"name":"Bash","arguments":{"command":"rm -rf /tmp/demo-sandbox && echo cleaned && ls /tmp/demo-sandbox 2>&1 | head -1","description":"清理临时目录并核对状态","timeout":60000}}]</tool_calls>
+</final_answer>

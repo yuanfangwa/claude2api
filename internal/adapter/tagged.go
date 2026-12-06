@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -188,8 +187,8 @@ func parseToolCallItem(payload any) (TaggedToolCall, error) {
 
 // parseToolCallBlock 解析单对象形式 <tool_call>{...}</tool_call>。
 func parseToolCallBlock(rawJSON string) ([]TaggedToolCall, error) {
-	var payload any
-	if err := json.Unmarshal([]byte(rawJSON), &payload); err != nil {
+	payload, err := unmarshalToolCallJSON(rawJSON)
+	if err != nil {
 		return nil, fmt.Errorf("invalid tool_call json: %w", err)
 	}
 	tc, err := parseToolCallItem(payload)
@@ -201,8 +200,8 @@ func parseToolCallBlock(rawJSON string) ([]TaggedToolCall, error) {
 
 // parseToolCallsBlock 解析数组形式 <tool_calls>[...]</tool_calls>。
 func parseToolCallsBlock(rawJSON string) ([]TaggedToolCall, error) {
-	var payload any
-	if err := json.Unmarshal([]byte(rawJSON), &payload); err != nil {
+	payload, err := unmarshalToolCallJSON(rawJSON)
+	if err != nil {
 		return nil, fmt.Errorf("invalid tool_calls json: %w", err)
 	}
 	arr, ok := payload.([]any)
@@ -321,6 +320,13 @@ func ParseTaggedOutput(text string) (TaggedOutput, error) {
 	if len(toolCalls) == 0 && !hasFinal {
 		return TaggedOutput{}, fmt.Errorf("expected <tool_calls>, <tool_call>, or <final_answer>")
 	}
+	// 模型偶尔把合法工具块嵌进 final_answer（线上已观测）：从文本里捞回，
+	// 与流式解析器的「内嵌即捞回」行为保持一致。
+	if len(toolCalls) == 0 && hasFinal {
+		if cleaned, calls, ok := salvageEmbeddedToolCalls(finalAnswer); ok {
+			finalAnswer, toolCalls = cleaned, calls
+		}
+	}
 	return TaggedOutput{
 		Thinking:    strings.Join(thinkingBlocks, "\n\n"),
 		ToolCalls:   toolCalls,
@@ -346,6 +352,36 @@ func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
+// salvageEmbeddedToolCalls 从 final_answer 文本里捞回被错误嵌进来的完整工具调用块，
+// 返回剔除该块后的文本与解析出的调用。块不完整或 JSON 非法时不动原文。
+func salvageEmbeddedToolCalls(final string) (string, []TaggedToolCall, bool) {
+	for _, tag := range []string{"tool_calls", "tool_call"} {
+		open, close := "<"+tag+">", "</"+tag+">"
+		start := strings.Index(final, open)
+		if start < 0 {
+			continue
+		}
+		end := strings.Index(final[start:], close)
+		if end < 0 {
+			continue
+		}
+		raw := strings.TrimSpace(final[start+len(open) : start+end])
+		var calls []TaggedToolCall
+		var err error
+		if tag == "tool_calls" {
+			calls, err = parseToolCallsBlock(raw)
+		} else {
+			calls, err = parseToolCallBlock(raw)
+		}
+		if err != nil {
+			continue
+		}
+		cleaned := strings.TrimSpace(final[:start] + final[start+end+len(close):])
+		return cleaned, calls, true
+	}
+	return final, nil, false
+}
+
 type TaggedBlockType string
 
 const (
@@ -361,6 +397,8 @@ const (
 	EventBlockDelta   TaggedEventType = "block_delta"
 	EventBlockEnd     TaggedEventType = "block_end"
 	EventToolCall     TaggedEventType = "tool_call"
+	// EventParseFailure 表示工具块 JSON 经两级修复仍无法还原，本响应按错误终结。
+	EventParseFailure TaggedEventType = "parse_failure"
 )
 
 type TaggedStreamEvent struct {
@@ -396,19 +434,27 @@ func isTagPrefix(s string) bool {
 	return false
 }
 
+// isToolTag 判断标签是否属于工具调用块的开闭标签。
+func isToolTag(tag string) bool {
+	return tag == "<tool_call>" || tag == "</tool_call>" || tag == "<tool_calls>" || tag == "</tool_calls>"
+}
+
+// TaggedStreamParser 从 final_answer 内进入工具块时记忆来源，
+// 工具 JSON 解析失败时恢复 final 状态，让后续内容保持原有降级行为。
 type TaggedStreamParser struct {
-	messageStarted bool
-	terminalClosed bool
-	pendingTag     bool
-	tagBuf         strings.Builder
-	textMode       TaggedBlockType
-	openBlock      TaggedBlockType
-	textBuf        strings.Builder
-	inFinal        bool
-	afterFinal     bool
-	inToolJSON     bool
-	toolTag        string
-	toolBuf        strings.Builder
+	messageStarted  bool
+	terminalClosed  bool
+	pendingTag      bool
+	tagBuf          strings.Builder
+	textMode        TaggedBlockType
+	openBlock       TaggedBlockType
+	textBuf         strings.Builder
+	inFinal         bool
+	finalBeforeTool bool
+	afterFinal      bool
+	inToolJSON      bool
+	toolTag         string
+	toolBuf         strings.Builder
 }
 
 func NewTaggedStreamParser() *TaggedStreamParser {
@@ -433,9 +479,7 @@ func (p *TaggedStreamParser) Finish() ([]TaggedStreamEvent, error) {
 			p.tagBuf.Reset()
 		}
 		if p.inToolJSON {
-			if !p.afterFinal {
-				p.appendText(&events, "<"+p.toolTag+">"+p.toolBuf.String())
-			}
+			p.finishTruncatedToolJSON(&events)
 			p.inToolJSON = false
 		}
 	}
@@ -496,7 +540,9 @@ func (p *TaggedStreamParser) emitRaw(events *[]TaggedStreamEvent, text string) {
 }
 
 func (p *TaggedStreamParser) handleTag(events *[]TaggedStreamEvent, tag string) {
-	if p.inFinal && tag != "</final_answer>" {
+	// final_answer 内部出现工具标签时不再当作正文：模型偶尔把合法的工具块
+	// 嵌进 final_answer（线上已观测），应当捞回为真工具调用。
+	if p.inFinal && tag != "</final_answer>" && !isToolTag(tag) {
 		p.appendText(events, tag)
 		return
 	}
@@ -534,6 +580,8 @@ func (p *TaggedStreamParser) handleTag(events *[]TaggedStreamEvent, tag string) 
 		}
 	case "<tool_call>", "<tool_calls>":
 		p.closeBlock(events)
+		p.finalBeforeTool = p.inFinal
+		p.inFinal = false
 		p.inToolJSON = true
 		p.toolTag = strings.Trim(tag, "<>")
 		p.toolBuf.Reset()
@@ -554,8 +602,6 @@ func (p *TaggedStreamParser) handleTag(events *[]TaggedStreamEvent, tag string) 
 
 func (p *TaggedStreamParser) finishToolJSON(events *[]TaggedStreamEvent, single bool) {
 	raw := strings.TrimSpace(p.toolBuf.String())
-	openTag := "<" + p.toolTag + ">"
-	closeTag := "</" + p.toolTag + ">"
 	p.inToolJSON = false
 	p.toolBuf.Reset()
 	var calls []TaggedToolCall
@@ -566,16 +612,80 @@ func (p *TaggedStreamParser) finishToolJSON(events *[]TaggedStreamEvent, single 
 		calls, err = parseToolCallsBlock(raw)
 	}
 	if err != nil {
-		if !p.afterFinal {
-			p.appendText(events, openTag+raw+closeTag)
+		// 从 final_answer 内进入的工具块解析失败：恢复 final 状态。
+		p.inFinal = p.finalBeforeTool
+		p.finalBeforeTool = false
+		if p.afterFinal {
+			// final_answer 之后的坏内容维持既有行为：静默吞掉，不拖垮整段输出。
+			return
 		}
+		if p.emitRawArgsFallback(events, raw) {
+			return
+		}
+		// 两级修复都失败且无法辨认工具名：显式报错，不再把协议原文当正文假装成功。
+		*events = append(*events, TaggedStreamEvent{Type: EventParseFailure, Text: truncateErrText(err)})
 		return
 	}
+	p.finalBeforeTool = false
+	p.emitToolCalls(events, calls)
+}
+
+// emitToolCalls 交付解析出的工具调用并终结本响应的后续内容。
+func (p *TaggedStreamParser) emitToolCalls(events *[]TaggedStreamEvent, calls []TaggedToolCall) {
 	p.ensureStarted(events)
 	p.terminalClosed = true
 	for _, call := range calls {
 		*events = append(*events, TaggedStreamEvent{Type: EventToolCall, Name: call.Name, Arguments: call.Arguments})
 	}
+}
+
+// emitRawArgsFallback 两级修复都无法还原时，若能从原文辨认出唯一工具名，
+// 以 {"raw": 原文} 作为参数发出该调用：客户端的 schema 校验会拒绝并回喂
+// 错误，模型在下一轮对话里自行修正。返回是否发出了兜底调用。
+func (p *TaggedStreamParser) emitRawArgsFallback(events *[]TaggedStreamEvent, raw string) bool {
+	calls, ok := salvageToolNamesFromRaw(raw)
+	if !ok {
+		return false
+	}
+	p.emitToolCalls(events, calls)
+	return true
+}
+
+// finishTruncatedToolJSON 上游提前断开导致工具块未闭合：尝试修复解析后交付；
+// 不再把半截协议原文当正文输出。final_answer 之后的残块维持吞掉语义。
+func (p *TaggedStreamParser) finishTruncatedToolJSON(events *[]TaggedStreamEvent) {
+	if p.afterFinal {
+		return
+	}
+	raw := strings.TrimSpace(p.toolBuf.String())
+	if raw == "" {
+		return
+	}
+	var calls []TaggedToolCall
+	var err error
+	if p.toolTag == "tool_call" {
+		calls, err = parseToolCallBlock(raw)
+	} else {
+		calls, err = parseToolCallsBlock(raw)
+	}
+	if err == nil {
+		p.emitToolCalls(events, calls)
+		return
+	}
+	if p.emitRawArgsFallback(events, raw) {
+		return
+	}
+	*events = append(*events, TaggedStreamEvent{Type: EventParseFailure, Text: truncateErrText(err)})
+}
+
+// truncateErrText 截断错误信息用于客户端展示与日志（rune 安全）。
+func truncateErrText(err error) string {
+	const parseFailureTextLimit = 160
+	r := []rune(err.Error())
+	if len(r) <= parseFailureTextLimit {
+		return string(r)
+	}
+	return string(r[:parseFailureTextLimit]) + "…"
 }
 
 func (p *TaggedStreamParser) ensureStarted(events *[]TaggedStreamEvent) {

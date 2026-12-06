@@ -298,6 +298,7 @@ func openAIToolStream(c *gin.Context, model string, prompt service.Prompt, inclu
 	stream := newChatStream(c, model)
 	stopReason := "stop"
 	toolIndex := 0
+	parseFailure := ""
 
 	_, usage, err := runTaggedStream("chat/completions", model, prompt, func(ev TaggedStreamEvent) {
 		switch ev.Type {
@@ -331,10 +332,16 @@ func openAIToolStream(c *gin.Context, model string, prompt service.Prompt, inclu
 				}}}, nil)
 			}
 			toolIndex++
+		case EventParseFailure:
+			parseFailure = ev.Text
 		}
 	})
 	if err != nil {
 		stream.send(gin.H{"content": "\n[错误] " + err.Error()}, nil)
+	}
+	if parseFailure != "" {
+		stream.send(gin.H{"content": "\n[错误] 上游工具调用 JSON 无法解析（" + parseFailure + "）"}, nil)
+		stopReason = "error"
 	}
 	stream.finish(stopReason, usage, includeUsage)
 }

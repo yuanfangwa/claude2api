@@ -3,6 +3,7 @@ package adapter
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -196,6 +197,14 @@ func runTaggedStream(endpoint, model string, prompt service.Prompt, onEvent func
 	firstTokenMs := int64(0)
 	firstSeen := false
 	var output strings.Builder
+	dispatch := func(evs []TaggedStreamEvent) {
+		for _, ev := range evs {
+			if ev.Type == EventParseFailure {
+				slog.Warn("[标签协议] 工具调用 JSON 无法解析，已按错误终结本响应", "endpoint", endpoint, "err", ev.Text)
+			}
+			onEvent(ev)
+		}
+	}
 	res, err := runner.Complete(model, prompt, func(t string) {
 		if t != "" && !firstSeen {
 			firstSeen = true
@@ -206,17 +215,13 @@ func runTaggedStream(endpoint, model string, prompt service.Prompt, onEvent func
 		if perr != nil {
 			return
 		}
-		for _, ev := range events {
-			onEvent(ev)
-		}
+		dispatch(events)
 	})
 	raw := output.String()
 	if err == nil {
 		var events []TaggedStreamEvent
 		events, err = parser.Finish()
-		for _, ev := range events {
-			onEvent(ev)
-		}
+		dispatch(events)
 	}
 	err = rejectEmptyUpstream(err, firstSeen)
 	usage := logCompletion(endpoint, model, true, prompt, raw, res, err, start, firstTokenMs)
