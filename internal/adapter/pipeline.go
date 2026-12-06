@@ -154,15 +154,21 @@ func runAndCollect(endpoint, model string, stream bool, prompt service.Prompt, e
 	return text, usage, err
 }
 
+// finalFailureStatus 计算失败请求对外呈现的 HTTP 状态码：CompletionError
+// 自带 >=400 状态码（如 429）时沿用；其余（含 WarmUp 等未到达上游发消息
+// 步骤的失败，StatusCode 为 0）一律视为上游不可达（502）。
+func finalFailureStatus(err error) int {
+	var upstream *service.CompletionError
+	if errors.As(err, &upstream) && upstream.StatusCode >= 400 {
+		return upstream.StatusCode
+	}
+	return http.StatusBadGateway
+}
+
 func runNonStream(c *gin.Context, endpoint, model string, prompt service.Prompt) (string, repository.TextUsage, bool) {
 	text, usage, err := runAndCollect(endpoint, model, false, prompt, nil)
 	if err != nil {
-		code := http.StatusBadGateway
-		var upstream *service.CompletionError
-		if errors.As(err, &upstream) && upstream.StatusCode >= 400 {
-			code = upstream.StatusCode
-		}
-		apiError(c, code, err.Error())
+		apiError(c, finalFailureStatus(err), err.Error())
 	}
 	return text, usage, err == nil
 }
@@ -197,7 +203,13 @@ func logCompletion(endpoint, model string, stream bool, prompt service.Prompt, o
 		log.Request, log.Response = request, utils.RedactMedia(output).(string)
 	}
 	if err != nil {
+		// 记录对外真实返回的状态码（WarmUp 等未到达上游的失败 res.StatusCode
+		// 为 0，归一化为 502），并输出最终失败日志：流式失败时 HTTP 层仍是
+		// 200，没有这条 stdout 就无法确认请求结局。
+		log.StatusCode = finalFailureStatus(err)
 		log.Error = utils.RedactMedia(err.Error()).(string)
+		slog.Error("[API] 请求最终失败", "endpoint", endpoint, "model", model,
+			"account", res.Account, "status", log.StatusCode, "stream", stream, "err", err)
 	}
 	repository.InsertAPILog(log)
 	return record.TextUsage

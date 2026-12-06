@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"claude2api/internal/config"
 	"claude2api/internal/repository"
@@ -76,6 +77,26 @@ func pickAPIAccount(model string) *repository.Account {
 // delConvSem 限制后台删会话并发。
 var delConvSem = make(chan struct{}, 8)
 
+// transientRetryBackoffs 是换号重试对传输层瞬时错误的退避档位：先短歇再长歇，
+// 覆盖数十秒的出口断流窗口（断流期间换号也走同一出口，立即重试必然全败）。
+var transientRetryBackoffs = []time.Duration{3 * time.Second, 15 * time.Second}
+
+// retryBackoffFor 返回本次失败后应等待的时长：仅传输层瞬时错误退避，
+// 业务错误（429/账号失效等）不等待。
+func retryBackoffFor(attempt int, err error) time.Duration {
+	if attempt >= len(transientRetryBackoffs) || !isTransientTransportError(err) {
+		return 0
+	}
+	return transientRetryBackoffs[attempt]
+}
+
+// pauseBeforeRetry 在换号前等待，仅在还有下一轮尝试时执行。
+func pauseBeforeRetry(attempt, retries int, err error) {
+	if attempt < retries {
+		time.Sleep(retryBackoffFor(attempt, err))
+	}
+}
+
 // conversationCleanupDue 判断一次发送结束后是否清理已创建的会话：成功，或上游拒绝了本次回复
 // （拒绝同样不留半截会话）；其它失败沿用原有行为。
 func conversationCleanupDue(err error) bool {
@@ -121,6 +142,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 				lastErr = err
 				slog.Warn("[API] 初始化网页会话失败，换号重试", "email", email, "err", err)
 				lease.Unlock()
+				pauseBeforeRetry(attempt, retries, err)
 				continue
 			}
 			lease.ready = true
@@ -135,6 +157,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 				lastErr = err
 				slog.Warn("[API] 查询账号信息失败，换号重试", "email", email, "err", err)
 				lease.Unlock()
+				pauseBeforeRetry(attempt, retries, err)
 				continue
 			}
 			if info.OrgUUID != "" && email != "" {
@@ -149,6 +172,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 				lastErr = err
 				slog.Warn("[API] 图片上传失败，换号重试", "email", email, "err", err)
 				lease.Unlock()
+				pauseBeforeRetry(attempt, retries, err)
 				continue
 			}
 			files = uploaded
@@ -171,6 +195,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 			}
 			slog.Warn("[API] 建会话失败，换号重试", "email", email, "err", err)
 			lease.Unlock()
+			pauseBeforeRetry(attempt, retries, err)
 			continue
 		}
 
@@ -209,6 +234,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 		} else {
 			slog.Warn("[API] 请求失败，换号重试", "email", email, "code", code, "err", err)
 		}
+		pauseBeforeRetry(attempt, retries, err)
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("请求失败")
