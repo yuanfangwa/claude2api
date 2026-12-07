@@ -103,6 +103,12 @@ func conversationCleanupDue(err error) bool {
 	return err == nil || errors.Is(err, ErrUpstreamRefusal)
 }
 
+// requestThinking 判断请求是否应开启思考：模型名 -thinking 后缀，
+// 或客户端显式指定了思考力度（effort 隐含思考）。
+func requestThinking(reqModel string, prompt Prompt) bool {
+	return strings.HasSuffix(reqModel, "-thinking") || strings.TrimSpace(prompt.Effort) != ""
+}
+
 // Dispatcher 是当前 Claude.ai 号池的对话实现。
 type Dispatcher struct{}
 
@@ -148,7 +154,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 			lease.ready = true
 		}
 
-		think := strings.HasSuffix(reqModel, "-thinking")
+		think := requestThinking(reqModel, prompt)
 		model := strings.TrimSuffix(reqModel, "-thinking")
 
 		if acct.OrgUUID == "" {

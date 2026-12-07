@@ -51,6 +51,7 @@ type openAIChatRequest struct {
 	Temperature       *float64        `json:"temperature"`
 	TopP              *float64        `json:"top_p"`
 	Stop              json.RawMessage `json:"stop"`
+	ReasoningEffort   string          `json:"reasoning_effort"`
 }
 
 type openAIMessage struct {
@@ -152,6 +153,7 @@ func OpenAIChat(c *gin.Context) {
 	if prompt.MaxTokens == 0 {
 		prompt.MaxTokens = req.MaxCompletion
 	}
+	prompt.Effort = strings.TrimSpace(req.ReasoningEffort)
 	if len(tools) > 0 {
 		if req.Stream {
 			openAIToolStream(c, model, prompt, req.StreamOptions.IncludeUsage)

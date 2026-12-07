@@ -22,6 +22,22 @@ type anthropicRequest struct {
 	Temperature   *float64           `json:"temperature"`
 	TopP          *float64           `json:"top_p"`
 	StopSequences []string           `json:"stop_sequences"`
+	OutputConfig  json.RawMessage    `json:"output_config"`
+}
+
+// effortFromOutputConfig 从 output_config.effort 提取思考力度；
+// 缺失、空值或非法 JSON 一律返回空串（保持上游默认行为）。
+func effortFromOutputConfig(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var cfg struct {
+		Effort string `json:"effort"`
+	}
+	if json.Unmarshal(raw, &cfg) != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Effort)
 }
 
 // anthropicMessage 是 Anthropic 原生消息（content 可为字符串或 block 数组）。
@@ -68,6 +84,7 @@ func AnthropicMessages(c *gin.Context) {
 	prompt.Text += "\n\nContinue the conversation above with only the assistant's next response."
 	prompt.RawRequest = raw
 	prompt.MaxTokens, prompt.Temperature, prompt.TopP, prompt.Stop = req.MaxTokens, req.Temperature, req.TopP, req.StopSequences
+	prompt.Effort = effortFromOutputConfig(req.OutputConfig)
 	if len(tools) > 0 {
 		if req.Stream {
 			anthropicToolStream(c, model, prompt)

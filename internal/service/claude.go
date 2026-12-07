@@ -455,6 +455,13 @@ func completionBody(model string, prompt Prompt, attachments []map[string]any, f
 	if len(files) > 0 {
 		body["files"] = files
 	}
+	// 思考力度走 completion 逐请求字段（网页端档位选择器的机制，与账号级
+	// paprika_mode 解耦）；thinking_mode 取现行一代模型的 thinking_modes id。
+	// 上游不接受未知档位时会报错，取值由客户端侧映射保证。
+	if prompt.Effort != "" {
+		body["effort"] = prompt.Effort
+		body["thinking_mode"] = "auto"
+	}
 	return body
 }
 

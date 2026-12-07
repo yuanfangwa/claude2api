@@ -191,6 +191,7 @@ func logCompletion(endpoint, model string, stream bool, prompt service.Prompt, o
 		Success: record.Success, StatusCode: res.StatusCode,
 		InputTokens: record.InputTokens, OutputTokens: record.OutputTokens, ThinkingTokens: &record.ThinkingTokens,
 		DurationMs: durationMs, FirstTokenMs: firstTokenMs,
+		Effort: prompt.Effort,
 	}
 	if generationMs := durationMs - firstTokenMs; generationMs > 0 {
 		log.TPS = float64(outputTokens) * 1000 / float64(generationMs)

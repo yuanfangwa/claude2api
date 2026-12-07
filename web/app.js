@@ -858,7 +858,7 @@ async function loadLogs() {
     logsTotal = data.total || 0;
     $("#logs-stats").textContent = `共 ${logNumbers.format(logsTotal)} 次调用`;
     if (!logs.length) {
-      body.innerHTML = `<tr><td colspan="10" class="empty">暂无调用日志</td></tr>`;
+      body.innerHTML = `<tr><td colspan="11" class="empty">暂无调用日志</td></tr>`;
       updateLogSelection();
       renderLogsPager();
       return;
@@ -874,6 +874,7 @@ async function loadLogs() {
         <td class="log-time"><time datetime="${esc(l.created_at)}">${esc(fmtTime(l.created_at))}</time></td>
         <td>${l.account ? `<button class="log-copy log-account" data-copy="${esc(l.account)}" title="${esc(l.account)} · 点击复制">${esc(l.account)}</button>` : '<span class="log-secondary">未分配</span>'}</td>
         <td><button class="log-copy log-model" data-copy="${esc(l.model)}" title="${esc(l.model)} · 点击复制"><img src="/static/claude.svg" alt="" width="15" height="15"><span>${esc(l.model)}</span></button></td>
+        <td class="log-effort">${l.effort ? `<span class="log-effort-value" title="思考力度">${esc(l.effort)}</span>` : '<span class="log-secondary">—</span>'}</td>
         <td class="log-mode"><span class="${l.stream ? "is-stream" : ""}">${l.stream ? "流式" : "非流式"}</span></td>
         <td class="log-tps">${l.tps > 0 ? l.tps.toFixed(1) : "—"}</td>
         <td class="log-status-col"><span class="log-status ${l.success ? "ok" : "err"}">${l.success ? "成功" : "失败"}${l.status_code ? ` · ${l.status_code}` : ""}</span></td>
@@ -940,6 +941,7 @@ async function showLogDetail(id) {
         ${logMeta("结果", `${l.success ? "成功" : "失败"} · HTTP ${l.status_code || "—"}`, fmtTime(l.created_at))}
         ${logMeta("性能", `${fmtSeconds(l.first_token_ms)} 首字`, `${Number(l.tps || 0).toFixed(1)} TPS · ${fmtSeconds(l.duration_ms)} 总耗时`)}
         ${logMeta("可见思考", l.thinking_tokens == null ? "未记录" : `${l.thinking_tokens} 估算 Token`)}
+        ${logMeta("思考力度", l.effort || "默认（未指定）")}
         ${logMeta("用量来源", "可见文本估算", "缓存用量未提供")}
       </div>
       ${l.error ? `<div class="log-error-box"><b>请求错误</b><span>${esc(l.error)}</span></div>` : ""}

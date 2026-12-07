@@ -18,6 +18,7 @@ type APILog struct {
 	DurationMs     int64           `json:"duration_ms"`
 	FirstTokenMs   int64           `json:"first_token_ms"`
 	TPS            float64         `json:"tps"`
+	Effort         string          `json:"effort"`
 	Error          string          `json:"error"`
 	Request        json.RawMessage `json:"request" gorm:"type:text;serializer:json"`
 	Response       string          `json:"response" gorm:"type:text"`

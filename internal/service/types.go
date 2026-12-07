@@ -88,6 +88,9 @@ type Prompt struct {
 	Temperature *float64
 	TopP        *float64
 	Stop        []string
+	// Effort 是客户端指定的思考力度（网页端 completion 的 effort 字段，
+	// 如 high/extra）。非空即视为思考请求；空串保持上游默认行为。
+	Effort string
 }
 
 type CompletionResult struct {
