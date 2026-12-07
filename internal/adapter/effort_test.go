@@ -16,12 +16,12 @@ func TestEffortParam(t *testing.T) {
 	}{
 		{"low", "low", "low", false},
 		{"大写归一化", "High", "high", false},
-		{"extra 带空白", "  extra ", "extra", false},
+		{"extra 别名映射 xhigh", "  extra ", "xhigh", false},
+		{"xhigh 直发", "xhigh", "xhigh", false},
 		{"max", "max", "max", false},
 		{"空白视为未指定", "  ", "", false},
 		{"空串视为未指定", "", "", false},
 		{"非法档位拒绝", "turbo", "", true},
-		{"xhigh 不在白名单", "xhigh", "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

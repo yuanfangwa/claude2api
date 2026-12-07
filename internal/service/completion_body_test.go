@@ -15,8 +15,9 @@ func TestCompletionBodyEffort(t *testing.T) {
 
 	p := Prompt{Text: "hi", Effort: "extra"}
 	body := completionBody("claude-sonnet-5-5", p, nil, nil)
-	if body["effort"] != "extra" {
-		t.Fatalf("effort 应原样透传, 得到 %v", body["effort"])
+	// extra 是网页 UI 名的别名，发往上游前必须归一化为线值 xhigh。
+	if body["effort"] != "xhigh" {
+		t.Fatalf("effort=extra 应归一化为 xhigh 发上游, 得到 %v", body["effort"])
 	}
 	if body["thinking_mode"] != "auto" {
 		t.Fatalf("effort 下应携带 thinking_mode=auto, 得到 %v", body["thinking_mode"])

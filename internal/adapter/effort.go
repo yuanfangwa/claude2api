@@ -8,11 +8,12 @@ import (
 )
 
 // effortParam 归一化客户端思考力度参数（OpenAI reasoning_effort 等）：
-// 空白视为未指定，白名单外返回 400 用的错误。
+// 空白视为未指定，白名单外返回 400 用的错误。extra 是网页 UI 名的别名，
+// 归一化为上游线值 xhigh。
 func effortParam(s string) (string, error) {
 	effort, ok := service.NormalizeEffort(s)
 	if !ok {
-		return "", fmt.Errorf("无效的思考力度 %q，允许值：low、medium、high、extra、max", s)
+		return "", fmt.Errorf("无效的思考力度 %q，允许值：low、medium、high、xhigh（extra）、max", s)
 	}
 	return effort, nil
 }
