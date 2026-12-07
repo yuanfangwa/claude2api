@@ -457,9 +457,9 @@ func completionBody(model string, prompt Prompt, attachments []map[string]any, f
 	}
 	// 思考力度走 completion 逐请求字段（网页端档位选择器的机制，与账号级
 	// paprika_mode 解耦）；thinking_mode 取现行一代模型的 thinking_modes id。
-	// 上游不接受未知档位时会报错，取值由客户端侧映射保证。
-	if prompt.Effort != "" {
-		body["effort"] = prompt.Effort
+	// 白名单防御：handler 已校验，这里兜底拦下任何混入的白名单外值。
+	if effort, ok := NormalizeEffort(prompt.Effort); ok && effort != "" {
+		body["effort"] = effort
 		body["thinking_mode"] = "auto"
 	}
 	return body

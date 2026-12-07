@@ -139,6 +139,11 @@ func OpenAIChat(c *gin.Context) {
 		apiError(c, http.StatusBadRequest, "messages 不能为空")
 		return
 	}
+	effort, eerr := effortParam(req.ReasoningEffort)
+	if eerr != nil {
+		apiError(c, http.StatusBadRequest, eerr.Error())
+		return
+	}
 	model := modelOrDefault(req.Model)
 	msgs, images := normalizeOpenAIChatMessages(req.Messages)
 
@@ -153,7 +158,7 @@ func OpenAIChat(c *gin.Context) {
 	if prompt.MaxTokens == 0 {
 		prompt.MaxTokens = req.MaxCompletion
 	}
-	prompt.Effort = strings.TrimSpace(req.ReasoningEffort)
+	prompt.Effort = effort
 	if len(tools) > 0 {
 		if req.Stream {
 			openAIToolStream(c, model, prompt, req.StreamOptions.IncludeUsage)

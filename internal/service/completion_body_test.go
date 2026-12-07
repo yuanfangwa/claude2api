@@ -21,4 +21,13 @@ func TestCompletionBodyEffort(t *testing.T) {
 	if body["thinking_mode"] != "auto" {
 		t.Fatalf("effort 下应携带 thinking_mode=auto, 得到 %v", body["thinking_mode"])
 	}
+
+	// 白名单防御：非法档位（未经 handler 校验混入）不得发往上游。
+	bad := completionBody("claude-sonnet-5-5", Prompt{Text: "hi", Effort: "turbo"}, nil, nil)
+	if _, ok := bad["effort"]; ok {
+		t.Fatal("白名单外的 effort 不得发送")
+	}
+	if _, ok := bad["thinking_mode"]; ok {
+		t.Fatal("白名单外的 effort 不得连带 thinking_mode")
+	}
 }
