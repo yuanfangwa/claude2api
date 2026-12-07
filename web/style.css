@@ -673,16 +673,17 @@ button.model-pill:hover {
 .log-table { min-width: 1280px; table-layout: fixed; font-size: 12px; }
 .log-table th { padding: 12px 10px; background: color-mix(in srgb, var(--fg) 3%, var(--bg)); color: var(--fg); font-weight: 500; }
 .log-table td { padding: 9px 10px; vertical-align: middle; white-space: nowrap; }
-.log-table th.log-time { width: 14%; }
-.log-table th.log-account-col { width: 18%; }
-.log-table th.log-model-col { width: 20%; }
+.log-table th.log-time { width: 12.5%; }
+.log-table th.log-account-col { width: 16.5%; }
+.log-table th.log-model-col { width: 18%; }
+.log-table th.log-effort { width: 5%; }
 .log-table th.log-mode { width: 7%; }
 .log-table th.log-tps { width: 6%; }
 .log-table th.log-status-col { width: 8%; }
 .log-table th.log-token { width: 8%; }
 .log-table th.log-performance { width: 9%; }
 .log-table th.log-details { width: 7.5%; }
-.log-table .log-mode, .log-table .log-status-col, .log-table .log-details { text-align: center; }
+.log-table .log-effort, .log-table .log-mode, .log-table .log-status-col, .log-table .log-details { text-align: center; }
 .log-table tbody tr { transition: background .16s ease; cursor: pointer; }
 .log-table tbody tr:last-child td { border-bottom: 0; }
 .log-table tbody tr.log-failed { background: color-mix(in srgb, var(--err) 4%, var(--bg)); }
