@@ -198,16 +198,29 @@ func uniqueProxyGroupName(base string) string {
 	}
 }
 
+// subscriptionUserAgent 与内置 mihomo 的默认 UA 一致——多数机场按 UA 下发
+// clash 格式配置，Go 默认 UA 会被直接 403。
+const subscriptionUserAgent = "clash.meta/v1.19.2"
+
 // FetchSubscription 直连拉取订阅内容（不走业务代理，10s 超时）。
 func FetchSubscription(subscriptionURL string) ([]byte, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(subscriptionURL)
+	req, err := http.NewRequest(http.MethodGet, subscriptionURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("订阅地址无效: %w", err)
+	}
+	req.Header.Set("User-Agent", subscriptionUserAgent)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("拉取订阅失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("订阅返回状态 %d", resp.StatusCode)
+		hint := ""
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+			hint = "（机场可能要求 clash UA、校验订阅 token 或限制来源地址）"
+		}
+		return nil, fmt.Errorf("订阅返回状态 %d%s", resp.StatusCode, hint)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, subscriptionMaxBytes))
 	if err != nil {
