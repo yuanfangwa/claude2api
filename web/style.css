@@ -1951,6 +1951,64 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   color: var(--muted);
 }
 
+/* 出口分组 */
+.page-head-actions {
+  display: flex;
+  gap: 10px;
+}
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+}
+.account-plan-disabled {
+  color: var(--muted);
+  border-style: dashed;
+  opacity: 0.65;
+}
+.group-url {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.distribute-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+.distribute-row:last-of-type {
+  border-bottom: none;
+}
+.distribute-name {
+  font-weight: 600;
+  color: var(--fg);
+}
+.distribute-unassigned {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #faf8f2;
+  font-size: 12px;
+}
+.distribute-unassigned-title {
+  color: var(--warn);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.distribute-unassigned .mono {
+  word-break: break-all;
+  line-height: 1.7;
+}
+
 @media (max-width: 720px) {
   .app {
     flex-direction: column;
