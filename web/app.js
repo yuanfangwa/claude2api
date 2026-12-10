@@ -1385,13 +1385,23 @@ async function syncMihomo() {
     const stats = data.stats || {};
     let msg = `同步完成：共 ${data.nodes} 个节点，新增 ${stats.created ?? 0}，更新 ${stats.updated ?? 0}，禁用 ${stats.disabled ?? 0}`;
     if (stats.blocked > 0) msg += `，受限 ${stats.blocked}`;
-    if (data.notices > 0) msg += `，已过滤 ${data.notices} 条公告条目`;
-    if (stats.removed > 0) msg += `，清理 ${stats.removed} 个公告分组`;
+    const skipped = data.skipped || [];
+    if (skipped.length > 0) msg += `，跳过 ${skipped.length} 个无法加载的节点`;
     showMsg(msg, "ok");
-    if (data.warning) {
-      const warn = $("#mihomo-warning");
-      warn.textContent = `分组已同步但 mihomo 启动失败：${data.warning}`;
-      warn.classList.remove("hidden");
+    // warning（启动失败）与 skipped（节点被剔除）可并存，两段文字换行拼接不互相覆盖。
+    const skippedText = skipped.length
+      ? `以下节点无法被 mihomo 加载，已跳过（其余节点正常）：${skipped.join("、")}`
+      : "";
+    const warnBox = $("#mihomo-warning");
+    if (data.warning || skippedText) {
+      // 节点名来自订阅，不可信：一律走 textContent，不拼 innerHTML。
+      warnBox.textContent = "";
+      if (data.warning) {
+        warnBox.appendChild(document.createTextNode(`分组已同步但 mihomo 启动失败：${data.warning}`));
+        warnBox.appendChild(document.createElement("br"));
+      }
+      if (skippedText) warnBox.appendChild(document.createTextNode(skippedText));
+      warnBox.classList.remove("hidden");
     }
     await Promise.all([loadMihomoStatus(), loadProxyGroups(), loadConfig()]);
     renderProxyGroups();
