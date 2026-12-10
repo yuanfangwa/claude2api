@@ -9,12 +9,14 @@ import (
 )
 
 // ProxyGroup 是一个出口分组：组内账号经该组的代理出站。
+// 注意 Enabled 不能加 gorm default:true 标签——否则 false 零值会被跳过、
+// 数据库默认值 1 生效，停用组会静默变回启用。
 type ProxyGroup struct {
-	ID       int64  `json:"id" gorm:"primaryKey"`
-	Name     string `json:"name" gorm:"uniqueIndex;not null"`
-	ProxyURL string `json:"proxy_url" gorm:"not null;default:''"`
-	Enabled  bool   `json:"enabled" gorm:"not null;default:true"`
-	Note     string `json:"note" gorm:"not null;default:''"`
+	ID        int64  `json:"id" gorm:"primaryKey"`
+	Name      string `json:"name" gorm:"uniqueIndex;not null"`
+	ProxyURL  string `json:"proxy_url" gorm:"not null;default:''"`
+	Enabled   bool   `json:"enabled" gorm:"not null"`
+	Note      string `json:"note" gorm:"not null;default:''"`
 	CreatedAt string `json:"created_at" gorm:"not null;default:''"`
 }
 
