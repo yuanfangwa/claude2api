@@ -331,7 +331,8 @@ button.model-pill:hover {
 }
 
 #page-keys .form-block,
-#page-system .form-block {
+#page-system .form-block,
+#page-proxies .form-block {
   max-width: none;
 }
 .settings-section + .settings-section {
