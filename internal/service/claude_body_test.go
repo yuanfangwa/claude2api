@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+// 网页端 completion 接口拒绝未知字段（max_tokens 已有先例，stop_sequences 同理
+// 会返回 "stop_sequences: Extra inputs are not permitted"）。停止词由代理侧
+// outputFilter 在本地截断，不能转发给上游。
+func TestCompletionBody_OmitsFieldsRejectedByWebCompletion(t *testing.T) {
+	temperature := 0.5
+	raw, err := json.Marshal(completionBody("claude-sonnet-5", Prompt{
+		Text:        "hi",
+		Temperature: &temperature,
+		Stop:        []string{"</s>"},
+		MaxTokens:   100,
+	}, nil, nil))
+	if err != nil {
+		t.Fatalf("请求体序列化失败: %v", err)
+	}
+	for _, field := range []string{"stop_sequences", "max_tokens"} {
+		if strings.Contains(string(raw), `"`+field+`"`) {
+			t.Fatalf("上游 completion 接口不接受 %s，不应出现在请求体中:\n%s", field, raw)
+		}
+	}
+	if !strings.Contains(string(raw), `"temperature":0.5`) {
+		t.Fatalf("支持的字段 temperature 应保留:\n%s", raw)
+	}
+}
+
 // 带客户端工具时不给上游开网页版内置工具，模型只能用文字回答，内容不会进 Artifacts；
 // 普通聊天保持原样。
 func TestCompletionBody_ToolsFollowClientTools(t *testing.T) {

@@ -437,17 +437,14 @@ func completionBody(model string, prompt Prompt, attachments []map[string]any, f
 		"rendering_mode":      "messages",
 		"timezone":            "America/Los_Angeles",
 	}
-	// Claude.ai 网页端 completion 接口不接受 max_tokens 字段，
-	// 即使 API 兼容层收到该参数也不能转发，否则上游会返回
-	// "max_tokens: Extra inputs are not permitted"。
+	// Claude.ai 网页端 completion 接口只接受白名单字段，未知字段一律返回
+	// "xxx: Extra inputs are not permitted"（max_tokens、stop_sequences 均已
+	// 实测如此）。停止词不能转发给上游，由代理侧 outputFilter 在本地截断。
 	if prompt.Temperature != nil {
 		body["temperature"] = *prompt.Temperature
 	}
 	if prompt.TopP != nil {
 		body["top_p"] = *prompt.TopP
-	}
-	if len(prompt.Stop) > 0 {
-		body["stop_sequences"] = prompt.Stop
 	}
 	if len(attachments) > 0 {
 		body["attachments"] = attachments
