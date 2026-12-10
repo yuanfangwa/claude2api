@@ -224,6 +224,38 @@ function statusBadge(status) {
   return `<span class="badge ${status}">${esc(label)}</span>`;
 }
 
+// 表格操作下拉：渲染与开合逻辑供账号表、分组表共用（事件在各表格的委托里分发）。
+function actionsDropdown(items) {
+  const list = items
+    .map(
+      (it) =>
+        `<button type="button" class="actions-item${it.danger ? " danger" : ""}" role="menuitem" data-action="${it.action}">${it.label}</button>`,
+    )
+    .join("");
+  return `<div class="actions-menu">
+    <button type="button" class="btn-sm actions-toggle" aria-haspopup="menu" aria-expanded="false">操作<span class="actions-caret" aria-hidden="true"></span></button>
+    <div class="actions-list hidden" role="menu">${list}</div>
+  </div>`;
+}
+
+function closeAllActionsMenus() {
+  for (const list of document.querySelectorAll(".actions-list:not(.hidden)")) {
+    list.classList.add("hidden");
+    const toggle = list.parentElement.querySelector(".actions-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+  }
+}
+
+function toggleActionsMenu(toggle) {
+  const list = toggle.parentElement.querySelector(".actions-list");
+  const wasOpen = !list.classList.contains("hidden");
+  closeAllActionsMenus();
+  if (!wasOpen) {
+    list.classList.remove("hidden");
+    toggle.setAttribute("aria-expanded", "true");
+  }
+}
+
 function fmtTime(t) {
   if (!t) return "";
   const d = new Date(t),
@@ -309,12 +341,12 @@ function renderTable() {
       <td class="mono">${esc(fmtTime(a.created_at) || "—")}</td>
       <td>${esc(fmtSurvived(a.created_at))}</td>
       <td class="mono">${esc(fmtTime(a.updated_at) || "—")}</td>
-      <td>
-        <button class="btn-sm act-refresh">刷新</button>
-        <button class="btn-sm act-detail">详情</button>
-        <button class="btn-sm act-group-assign">改组</button>
-        <button class="btn-sm btn-danger act-del">删除</button>
-      </td>
+      <td>${actionsDropdown([
+        { action: "refresh", label: "刷新" },
+        { action: "detail", label: "详情" },
+        { action: "group-assign", label: "改组" },
+        { action: "del", label: "删除", danger: true },
+      ])}</td>
     </tr>`)
     .join("");
 
@@ -1245,10 +1277,10 @@ function renderProxyGroups() {
       <td>${groupRegionCell(g)}</td>
       <td>${groupStatusCell(g)}</td>
       <td>${esc(groupNoteText(g))}</td>
-      <td>
-        <button class="btn-sm act-group-edit">编辑</button>
-        <button class="btn-sm btn-danger act-group-del">删除</button>
-      </td>
+      <td>${actionsDropdown([
+        { action: "edit", label: "编辑" },
+        { action: "del", label: "删除", danger: true },
+      ])}</td>
     </tr>`,
     )
     .join("");
@@ -1264,13 +1296,16 @@ function groupAliveDot(g) {
 function groupRegionCell(g) {
   if (!g.region) return '<span class="region-empty" title="尚未检测">—</span>';
   const label = g.region_label ? `${g.region} ${g.region_label}` : g.region;
-  return `<span class="badge${g.blocked ? " error" : ""}" title="${esc(g.blocked_reason || "")}">${esc(label)}</span>`;
+  // 受限原因不在状态列内联展示（撑宽主因），警示点与徽章 title 承载完整原因。
+  const warn = g.blocked
+    ? `<span class="region-warn" title="${esc(g.blocked_reason || "")}">!</span>`
+    : "";
+  return `${warn}<span class="badge${g.blocked ? " error" : ""}" title="${esc(g.blocked_reason || "")}">${esc(label)}</span>`;
 }
 
 function groupStatusCell(g) {
   if (g.blocked) {
-    const reason = g.blocked_reason || "";
-    return `<span class="badge error" title="${esc(reason)}">受限</span>${reason ? `<span class="blocked-reason" title="${esc(reason)}">${esc(reason)}</span>` : ""}`;
+    return `<span class="badge error" title="${esc(g.blocked_reason || "")}">受限</span>`;
   }
   return `<span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span>`;
 }
@@ -1350,6 +1385,8 @@ async function syncMihomo() {
     const stats = data.stats || {};
     let msg = `同步完成：共 ${data.nodes} 个节点，新增 ${stats.created ?? 0}，更新 ${stats.updated ?? 0}，禁用 ${stats.disabled ?? 0}`;
     if (stats.blocked > 0) msg += `，受限 ${stats.blocked}`;
+    if (data.notices > 0) msg += `，已过滤 ${data.notices} 条公告条目`;
+    if (stats.removed > 0) msg += `，清理 ${stats.removed} 个公告分组`;
     showMsg(msg, "ok");
     if (data.warning) {
       const warn = $("#mihomo-warning");
@@ -1931,13 +1968,20 @@ $("#btn-mihomo-stop").addEventListener("click", stopMihomo);
 $("#btn-blocked-regions-save").addEventListener("click", saveBlockedRegions);
 $("#btn-region-check").addEventListener("click", checkRegion);
 $("#proxy-groups-body").addEventListener("click", (e) => {
+  const toggle = e.target.closest(".actions-toggle");
+  if (toggle) {
+    toggleActionsMenu(toggle);
+    return;
+  }
+  const item = e.target.closest(".actions-item");
+  if (!item) return;
+  closeAllActionsMenus();
   const tr = e.target.closest("tr[data-id]");
   if (!tr) return;
-  if (e.target.classList.contains("act-group-del")) deleteProxyGroup(tr.dataset.id);
-  else if (e.target.classList.contains("act-group-edit")) {
+  if (item.dataset.action === "edit") {
     const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
     if (g) openProxyGroupModal(g);
-  }
+  } else if (item.dataset.action === "del") deleteProxyGroup(tr.dataset.id);
 });
 $("#btn-proxy-group-save").addEventListener("click", saveProxyGroupModal);
 for (const id of ["#btn-proxy-group-cancel", "#proxy-group-edit-close"]) {
@@ -1971,6 +2015,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#key-edit-mask").classList.contains("hidden"))
     closeEditKey();
   if (e.key === "Escape") {
+    closeAllActionsMenus();
     $("#import-mask").classList.add("hidden");
     $("#distribute-mask").classList.add("hidden");
     if (!$("#proxy-group-mask").classList.contains("hidden"))
@@ -1978,6 +2023,11 @@ document.addEventListener("keydown", (e) => {
     if (!$("#group-assign-mask").classList.contains("hidden"))
       closeGroupAssign();
   }
+});
+
+// 点击下拉外部（含表格空白处）收起所有操作菜单。
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".actions-menu")) closeAllActionsMenus();
 });
 
 $("#status-tabs").addEventListener("click", (e) => {
@@ -2051,15 +2101,21 @@ $("#pager").addEventListener("click", (e) => {
 });
 
 $("#acc-body").addEventListener("click", (e) => {
+  const toggle = e.target.closest(".actions-toggle");
+  if (toggle) {
+    toggleActionsMenu(toggle);
+    return;
+  }
+  const item = e.target.closest(".actions-item");
+  if (!item) return;
+  closeAllActionsMenus();
   const tr = e.target.closest("tr[data-email]");
   if (!tr) return;
   const email = tr.dataset.email;
-  if (e.target.classList.contains("act-refresh"))
-    refreshAccount(email, e.target);
-  else if (e.target.classList.contains("act-detail")) openDetail(email);
-  else if (e.target.classList.contains("act-group-assign"))
-    openGroupAssign(email);
-  else if (e.target.classList.contains("act-del")) deleteOne(email);
+  if (item.dataset.action === "refresh") refreshAccount(email, item);
+  else if (item.dataset.action === "detail") openDetail(email);
+  else if (item.dataset.action === "group-assign") openGroupAssign(email);
+  else if (item.dataset.action === "del") deleteOne(email);
 });
 
 const overview = initOverview($("#page-overview"), api, showMsg);

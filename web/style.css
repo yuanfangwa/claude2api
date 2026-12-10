@@ -489,9 +489,9 @@ button.model-pill:hover {
   font-size: 12px;
   line-height: 1.6;
 }
-.account-table { min-width: 1420px; }
+.account-table { min-width: 1300px; }
 .account-table td { vertical-align: middle; white-space: nowrap; }
-.account-table .col-act { width: 210px; }
+.account-table .col-act { width: 90px; }
 .account-plan { display: inline-block; padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 12px; }
 .account-usage-cell { width: 12%; min-width: 170px; }
 /* 用量列表头排序：按钮铺满表头扩大点击区；箭头在独立元素内，不混入文本节点以免影响 i18n 精确匹配 */
@@ -2023,6 +2023,7 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
 }
 .mihomo-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 14px;
 }
@@ -2054,19 +2055,85 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   border-color: rgba(52, 116, 163, 0.4);
   background: rgba(52, 116, 163, 0.08);
 }
-.blocked-reason {
-  display: block;
-  max-width: 170px;
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--err);
-  font-size: 11px;
+.region-warn {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  margin-right: 5px;
+  vertical-align: middle;
+  cursor: help;
 }
 .region-empty {
   color: var(--muted);
 }
+
+/* 表格操作下拉（账号表与分组表共用） */
+.actions-menu {
+  position: relative;
+  display: inline-block;
+}
+.actions-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.actions-caret {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+}
+.actions-caret::before {
+  content: "▾";
+}
+.actions-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 96px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(31, 30, 28, 0.14);
+  display: flex;
+  flex-direction: column;
+}
+.actions-item {
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.actions-item:hover {
+  background: var(--hover);
+}
+.actions-item.danger {
+  color: var(--err);
+}
+.actions-item.danger:hover {
+  background: #f7e9e6;
+}
+/* 末行菜单向上展开，避免溢出滚动容器 */
+tr:last-child .actions-list {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.proxy-table { min-width: 920px; }
+.proxy-table .col-act { width: 90px; }
+.proxy-table td:last-child { white-space: nowrap; }
 
 @media (max-width: 720px) {
   .app {

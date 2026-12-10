@@ -337,25 +337,27 @@
             <p class="block-desc">
               每个分组绑定一个代理出口，账号归属分组后按组代理出站；未分组账号走全局出口。建议每组 3-5 个账号。
             </p>
-            <table class="acc-table" style="margin-top: 12px">
-              <thead>
-                <tr>
-                  <th class="col-idx">#</th>
-                  <th>名称</th>
-                  <th>代理</th>
-                  <th>地区</th>
-                  <th>账号数</th>
-                  <th>状态</th>
-                  <th>备注</th>
-                  <th class="col-act">操作</th>
-                </tr>
-              </thead>
-              <tbody id="proxy-groups-body">
-                <tr>
-                  <td colspan="8" class="empty">加载中…</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="table-area">
+              <table class="acc-table proxy-table" style="margin-top: 12px">
+                <thead>
+                  <tr>
+                    <th class="col-idx">#</th>
+                    <th>名称</th>
+                    <th>代理</th>
+                    <th>地区</th>
+                    <th>账号数</th>
+                    <th>状态</th>
+                    <th>备注</th>
+                    <th class="col-act">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="proxy-groups-body">
+                  <tr>
+                    <td colspan="8" class="empty">加载中…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
         <section class="page hidden" id="page-api">
