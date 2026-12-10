@@ -24,10 +24,17 @@ func AdminAccounts(c *gin.Context) {
 // AdminImportAccounts 批量导入账号。
 func AdminImportAccounts(c *gin.Context) {
 	var body struct {
-		SessionKeys string `json:"session_keys"`
+		SessionKeys  string `json:"session_keys"`
+		ProxyGroupID int64  `json:"proxy_group_id"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	// 导入默认分组：批次导入成功的账号绑定到该组。探活仍走全局代理——
+	// 此时账号未入库，无法按邮箱解析 {sid}，属可接受妥协。
+	if err := validateImportGroup(body.ProxyGroupID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -46,17 +53,32 @@ func AdminImportAccounts(c *gin.Context) {
 		c.Writer.Flush()
 	}
 	imported, failed := 0, 0
+	importedEmails := make([]string, 0)
 	send("progress", gin.H{"total": len(items), "completed": 0, "imported": 0, "failed": 0})
 	for result := range importAccounts(items) {
 		if result.err != "" {
 			failed++
 		} else {
 			imported++
+			importedEmails = append(importedEmails, result.email)
 		}
 		send("progress", gin.H{"total": len(items), "completed": imported + failed, "imported": imported, "failed": failed, "email": result.email, "error": result.err})
 	}
+	if body.ProxyGroupID > 0 && len(importedEmails) > 0 {
+		bindImportedAccounts(importedEmails, body.ProxyGroupID)
+	}
 	send("done", gin.H{"done": true, "total": len(items), "imported": imported, "failed": failed})
-	slog.Info("[导入] 批量导入完成", "total", len(items), "imported", imported, "failed", failed)
+	slog.Info("[导入] 批量导入完成", "total", len(items), "imported", imported, "failed", failed, "group_id", body.ProxyGroupID)
+}
+
+// bindImportedAccounts 把批次导入成功的账号绑定到指定分组（尽力而为，失败记日志）。
+func bindImportedAccounts(emails []string, groupID int64) {
+	for _, email := range emails {
+		if !repository.UpdateAccount(email, func(a *repository.Account) { a.ProxyGroupID = groupID }) {
+			slog.Warn("[导入] 绑定默认分组失败", "email", email, "group_id", groupID)
+		}
+	}
+	slog.Info("[导入] 已绑定默认分组", "count", len(emails), "group_id", groupID)
 }
 
 func parseImportSessionKeys(text string) []string {
@@ -162,16 +184,55 @@ func AdminListKeys(c *gin.Context) {
 
 func AdminCreateKey(c *gin.Context) {
 	var body struct {
-		Name string `json:"name"`
-		Key  string `json:"key"`
+		Name          string   `json:"name"`
+		Key           string   `json:"key"`
+		ScopeType     string   `json:"scope_type"`
+		ScopeAccounts []string `json:"scope_accounts"`
+		ScopePlans    []string `json:"scope_plans"`
 	}
-	_ = c.ShouldBindJSON(&body)
-	k, err := repository.CreateAPIKey(strings.TrimSpace(body.Name), strings.TrimSpace(body.Key))
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	k, err := repository.CreateAPIKey(
+		strings.TrimSpace(body.Name),
+		strings.TrimSpace(body.Key),
+		body.ScopeType,
+		body.ScopeAccounts,
+		body.ScopePlans,
+	)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	slog.Info("[密钥] 新建 API 密钥", "name", k.Name)
+	slog.Info("[密钥] 新建 API 密钥", "name", k.Name, "scope_type", k.ScopeType)
+	c.JSON(http.StatusOK, gin.H{"key": k})
+}
+
+func AdminUpdateKey(c *gin.Context) {
+	var body struct {
+		ID            int64    `json:"id"`
+		Name          string   `json:"name"`
+		ScopeType     string   `json:"scope_type"`
+		ScopeAccounts []string `json:"scope_accounts"`
+		ScopePlans    []string `json:"scope_plans"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	k, err := repository.UpdateAPIKey(
+		body.ID,
+		strings.TrimSpace(body.Name),
+		body.ScopeType,
+		body.ScopeAccounts,
+		body.ScopePlans,
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	slog.Info("[密钥] 更新 API 密钥", "id", k.ID, "name", k.Name, "scope_type", k.ScopeType)
 	c.JSON(http.StatusOK, gin.H{"key": k})
 }
 

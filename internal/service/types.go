@@ -91,6 +91,7 @@ type Prompt struct {
 	// Effort 是客户端指定的思考力度（网页端 completion 的 effort 字段，
 	// 如 high/extra）。非空即视为思考请求；空串保持上游默认行为。
 	Effort string
+	APIKey *repository.APIKey
 }
 
 type CompletionResult struct {

@@ -42,7 +42,7 @@ func InitDBAt(path string) error {
 	if sqlDB, err := conn.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
-	if err := conn.AutoMigrate(&Account{}, &APIKey{}, &APILog{}, &UsageRecord{}); err != nil {
+	if err := conn.AutoMigrate(&Account{}, &APIKey{}, &APILog{}, &UsageRecord{}, &ProxyGroup{}); err != nil {
 		return fmt.Errorf("建表失败: %w", err)
 	}
 	db = conn

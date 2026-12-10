@@ -15,6 +15,7 @@ type PublicAccount struct {
 	OrgUUID          string                    `json:"org_uuid"`
 	Status           string                    `json:"status,omitempty"`
 	SubscriptionPlan string                    `json:"subscription_plan"`
+	ProxyGroupID     int64                     `json:"proxy_group_id"`
 	CreatedAt        time.Time                 `json:"created_at"`
 	UpdatedAt        time.Time                 `json:"updated_at"`
 	HasSession       bool                      `json:"has_session"`
@@ -52,6 +53,7 @@ func PublicAccountView(account *repository.Account) *PublicAccount {
 		OrgUUID:          account.OrgUUID,
 		Status:           account.Status,
 		SubscriptionPlan: account.SubscriptionPlan,
+		ProxyGroupID:     account.ProxyGroupID,
 		CreatedAt:        account.CreatedAt,
 		UpdatedAt:        account.UpdatedAt,
 		HasSession:       SessionKey(account) != "",
@@ -88,7 +90,7 @@ func RefreshAccount(email string) (*repository.Account, bool) {
 		return nil, false
 	}
 
-	client := NewClaudeAI(sessionKey, config.Get().Proxy, email)
+	client := NewClaudeAI(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
 	info, err := client.GetUserInfo()
 	if repository.AccountByEmail(account.Email) == nil {
 		return nil, false

@@ -36,7 +36,15 @@ func NewMainEngine() *gin.Engine {
 
 	admin.GET("/keys", handler.AdminListKeys)
 	admin.POST("/keys", handler.AdminCreateKey)
+	admin.POST("/keys/update", handler.AdminUpdateKey)
 	admin.POST("/keys/delete", handler.AdminDeleteKey)
+
+	admin.GET("/proxy-groups", handler.AdminListProxyGroups)
+	admin.POST("/proxy-groups/create", handler.AdminCreateProxyGroup)
+	admin.POST("/proxy-groups/update", handler.AdminUpdateProxyGroup)
+	admin.POST("/proxy-groups/delete", handler.AdminDeleteProxyGroup)
+	admin.POST("/proxy-groups/distribute", handler.AdminDistributeProxyGroups)
+	admin.POST("/accounts/update", handler.AdminUpdateAccountProxy)
 
 	admin.GET("/logs", handler.AdminListLogs)
 	admin.GET("/usage", handler.AdminUsage)

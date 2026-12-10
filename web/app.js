@@ -75,6 +75,8 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
 
 let filterStatus = "all";
 let searchKw = "";
+let sortKey = "";
+let sortDir = "desc";
 let curPage = 1;
 let pageSize = 10;
 
@@ -242,15 +244,34 @@ function fmtSurvived(t) {
   return `${sec} 秒`;
 }
 
+// 排序键：无记录返回 null（无论升降序恒排最后）；窗口已到重置时间按 0 计（待更新 = 实际已空闲）。
+function usageSortValue(account, key) {
+  const window = account.usage?.windows?.[key];
+  if (!window || typeof window.utilization !== "number") return null;
+  if (Date.now() >= (window.resets_at || 0) * 1000) return 0;
+  return window.utilization;
+}
+
 function filteredAccounts() {
   const kw = searchKw.trim().toLowerCase();
-  return ACCOUNTS.filter((a) => {
+  const rows = ACCOUNTS.filter((a) => {
     if (filterStatus !== "all" && statusOf(a) !== filterStatus) return false;
     if (kw) {
       const hay = String(a.email || "").toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
+  });
+  if (!sortKey) return rows;
+  const dir = sortDir === "asc" ? 1 : -1;
+  return rows.sort((a, b) => {
+    const va = usageSortValue(a, sortKey);
+    const vb = usageSortValue(b, sortKey);
+    if (va === null || vb === null) {
+      if (va === vb) return 0;
+      return va === null ? 1 : -1;
+    }
+    return (va - vb) * dir;
   });
 }
 
@@ -259,12 +280,12 @@ function renderTable() {
   const rows = filteredAccounts();
 
   if (!ACCOUNTS.length) {
-    body.innerHTML = `<tr><td colspan="10" class="empty">暂无账号</td></tr>`;
+    body.innerHTML = `<tr><td colspan="11" class="empty">暂无账号</td></tr>`;
     $("#pager").innerHTML = "";
     return;
   }
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="10" class="empty">没有符合条件的账号</td></tr>`;
+    body.innerHTML = `<tr><td colspan="11" class="empty">没有符合条件的账号</td></tr>`;
     $("#pager").innerHTML = "";
     return;
   }
@@ -280,6 +301,7 @@ function renderTable() {
       <td class="mono">${esc(a.email)}</td>
       <td>${statusBadge(a.status)}</td>
       <td><span class="account-plan" title="${esc(a.subscription_plan)}">${esc(accountPlanText(a.subscription_plan))}</span></td>
+      <td>${accountGroupCell(a)}</td>
       <td class="account-usage-cell" title="${esc(a.usage_updated_at ? `记录于 ${fmtTime(a.usage_updated_at)}` : "")}">${renderAccountUsage(a, "5h")}</td>
       <td class="account-usage-cell" title="${esc(a.usage_updated_at ? `记录于 ${fmtTime(a.usage_updated_at)}` : "")}">${renderAccountUsage(a, "7d")}</td>
       <td class="mono">${esc(fmtTime(a.created_at) || "—")}</td>
@@ -288,6 +310,7 @@ function renderTable() {
       <td>
         <button class="btn-sm act-refresh">刷新</button>
         <button class="btn-sm act-detail">详情</button>
+        <button class="btn-sm act-group-assign">改组</button>
         <button class="btn-sm btn-danger act-del">删除</button>
       </td>
     </tr>`)
@@ -379,6 +402,8 @@ async function loadAccountModels() {
 function refreshAccountsPage() {
   loadAccounts();
   loadAccountModels();
+  // 组映射到位后重渲染，确保"分组"列徽章使用最新组名与启用状态。
+  loadProxyGroups().then(renderTable);
 }
 
 function setProgress(id, completed, total, text = `${completed}/${total}`) {
@@ -395,7 +420,7 @@ async function importAccounts() {
   const btn = $("#btn-import-submit");
   btn.disabled = true;
   try {
-    const r = await api("/api/accounts/import", "POST", { session_keys: text }, true);
+    const r = await api("/api/accounts/import", "POST", { session_keys: text, proxy_group_id: Number($("#import-proxy-group").value) || 0 }, true);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", result;
     while (true) {
@@ -415,6 +440,7 @@ async function importAccounts() {
     $("#import-keys").value = "";
     $("#import-mask").classList.add("hidden");
     await loadAccounts();
+    loadProxyGroups().then(renderTable);
     showMsg(`导入完成：成功 ${result.imported}，失败 ${result.failed}`, result.failed ? "err" : "ok");
   } catch (e) {
     showMsg("导入失败: " + e.message, "err");
@@ -514,6 +540,7 @@ async function openDetail(email) {
     ],
     ["组织 UUID", a.org_uuid || "—"],
     ["套餐", accountPlanText(a.subscription_plan)],
+    ["出口分组", accountGroupLabel(a)],
     ["套餐可用模型", a.models?.length ? a.models.map((model) => model.id).join("、") : "请刷新账号"],
     ["模型记录时间", a.models_updated_at ? fmtTime(a.models_updated_at) : "暂无记录"],
     ["5 小时用量", usageWindowText(a, "5h")],
@@ -780,20 +807,257 @@ function switchPage(name) {
   if (name === "overview") overview.load();
   if (name === "pool") pool.load();
   if (name === "system") loadConfig();
-  if (name === "keys") loadKeys();
+  if (name === "keys") refreshKeysPage();
+  if (name === "proxies") refreshProxiesPage();
   if (name === "logs") loadLogs();
+}
+
+let KEYS = [];
+let editingKeyId = null;
+
+function knownSubscriptionPlans() {
+  const counts = new Map();
+  for (const a of ACCOUNTS) {
+    const plan = (a.subscription_plan || "").trim();
+    if (!plan) continue;
+    counts.set(plan, (counts.get(plan) || 0) + 1);
+  }
+  return counts;
+}
+
+function createScopeEditor(panelEl, tabsEl) {
+  let scopeType = "all";
+  let selectedAccounts = new Set();
+  let selectedPlans = new Set();
+  let accountSearch = "";
+
+  function syncTabs() {
+    tabsEl.querySelectorAll(".scope-mode-btn").forEach((btn) => {
+      const active = btn.dataset.scope === scopeType;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-checked", String(active));
+    });
+  }
+
+  function render() {
+    if (scopeType === "all") {
+      panelEl.classList.add("hidden");
+      panelEl.innerHTML = "";
+      return;
+    }
+    panelEl.classList.remove("hidden");
+
+    if (scopeType === "accounts") {
+      const kw = accountSearch.trim().toLowerCase();
+      const accountMap = new Map(ACCOUNTS.map((a) => [a.email, a]));
+      const allItems = [
+        ...ACCOUNTS.map((a) => ({
+          email: a.email,
+          plan: a.subscription_plan || "",
+          status: statusOf(a),
+          missing: false,
+        })),
+        ...[...selectedAccounts]
+          .filter((email) => !accountMap.has(email))
+          .map((email) => ({ email, plan: "", status: "missing", missing: true })),
+      ];
+      const filtered = allItems.filter((item) => {
+        if (!kw) return true;
+        return (
+          item.email.toLowerCase().includes(kw) ||
+          item.plan.toLowerCase().includes(kw) ||
+          accountPlanText(item.plan).toLowerCase().includes(kw)
+        );
+      });
+
+      panelEl.innerHTML = `
+        <div class="scope-panel-head">
+          <div class="scope-panel-title">选择允许使用的账号（可多选，调用时在选中账号内轮询）</div>
+          <div class="scope-panel-meta">
+            <span class="scope-count">已选 ${selectedAccounts.size} 个</span>
+            <button type="button" class="btn-sm act-scope-select-all">全选当前</button>
+            <button type="button" class="btn-sm act-scope-clear">清空</button>
+          </div>
+        </div>
+        <input type="search" class="inp scope-search" placeholder="搜索邮箱或订阅套餐…" value="${esc(accountSearch)}" />
+        <div class="scope-account-list">
+          ${
+            filtered.length
+              ? filtered
+                  .map(
+                    (item) => `
+                <label class="scope-account-item${selectedAccounts.has(item.email) ? " selected" : ""}">
+                  <input type="checkbox" class="scope-account-cb" value="${esc(item.email)}" ${selectedAccounts.has(item.email) ? "checked" : ""} />
+                  <span class="mono scope-account-email">${esc(item.email)}</span>
+                  <span class="scope-account-tags">
+                    ${item.missing ? '<span class="badge expired">已移除</span>' : `${statusBadge(item.status)}<span class="account-plan" title="${esc(item.plan)}">${esc(accountPlanText(item.plan))}</span>`}
+                  </span>
+                </label>`,
+                  )
+                  .join("")
+              : `<div class="scope-empty">${ACCOUNTS.length ? "没有匹配的账号" : "暂无账号，请先导入账号"}</div>`
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (scopeType === "plans") {
+      const planCounts = knownSubscriptionPlans();
+      const plans = [...new Set([...planCounts.keys(), ...selectedPlans])].sort();
+      panelEl.innerHTML = `
+        <div class="scope-panel-head">
+          <div class="scope-panel-title">选择订阅套餐范围（请求时自动在所选订阅的可用账号间轮询）</div>
+          <div class="scope-panel-meta">
+            <span class="scope-count">已选 ${selectedPlans.size} 个套餐</span>
+            <button type="button" class="btn-sm act-scope-clear">清空</button>
+          </div>
+        </div>
+        <div class="scope-plan-list">
+          ${
+            plans.length
+              ? plans
+                  .map((plan) => {
+                    const cnt = planCounts.get(plan) || 0;
+                    const checked = selectedPlans.has(plan);
+                    return `
+                      <label class="scope-plan-pill${checked ? " selected" : ""}" title="${esc(plan)}">
+                        <input type="checkbox" class="scope-plan-cb" value="${esc(plan)}" ${checked ? "checked" : ""} />
+                        <span>${esc(accountPlanText(plan))}</span>
+                        <small>${cnt} 个账号</small>
+                      </label>`;
+                  })
+                  .join("")
+              : '<div class="scope-empty">当前账号尚未查询到订阅套餐，可先刷新账号或在下方手动输入套餐名</div>'
+          }
+        </div>
+        <div class="scope-plan-custom">
+          <input type="text" class="inp scope-plan-input" placeholder="手动添加套餐标识，如 claude_pro、claude_max_5x" />
+          <button type="button" class="btn-sm act-scope-add-plan">添加套餐</button>
+        </div>
+      `;
+    }
+  }
+
+  tabsEl.addEventListener("click", (e) => {
+    const btn = e.target.closest(".scope-mode-btn");
+    if (!btn) return;
+    scopeType = btn.dataset.scope || "all";
+    syncTabs();
+    render();
+  });
+
+  panelEl.addEventListener("input", (e) => {
+    if (e.target.classList.contains("scope-search")) {
+      const pos = e.target.selectionStart;
+      accountSearch = e.target.value;
+      render();
+      const input = panelEl.querySelector(".scope-search");
+      if (input) {
+        input.focus();
+        input.setSelectionRange(pos, pos);
+      }
+    }
+  });
+
+  panelEl.addEventListener("change", (e) => {
+    if (e.target.classList.contains("scope-account-cb")) {
+      if (e.target.checked) selectedAccounts.add(e.target.value);
+      else selectedAccounts.delete(e.target.value);
+      render();
+    } else if (e.target.classList.contains("scope-plan-cb")) {
+      if (e.target.checked) selectedPlans.add(e.target.value);
+      else selectedPlans.delete(e.target.value);
+      render();
+    }
+  });
+
+  panelEl.addEventListener("click", (e) => {
+    if (e.target.classList.contains("act-scope-select-all")) {
+      panelEl.querySelectorAll(".scope-account-cb").forEach((cb) => {
+        selectedAccounts.add(cb.value);
+      });
+      render();
+    } else if (e.target.classList.contains("act-scope-clear")) {
+      if (scopeType === "accounts") selectedAccounts.clear();
+      else if (scopeType === "plans") selectedPlans.clear();
+      render();
+    } else if (e.target.classList.contains("act-scope-add-plan")) {
+      const input = panelEl.querySelector(".scope-plan-input");
+      const val = (input?.value || "").trim();
+      if (!val) return;
+      selectedPlans.add(val);
+      render();
+    }
+  });
+
+  panelEl.addEventListener("keydown", (e) => {
+    if (e.target.classList.contains("scope-plan-input") && e.key === "Enter") {
+      e.preventDefault();
+      const val = e.target.value.trim();
+      if (!val) return;
+      selectedPlans.add(val);
+      render();
+    }
+  });
+
+  return {
+    getValue() {
+      return {
+        scope_type: scopeType,
+        scope_accounts: scopeType === "accounts" ? [...selectedAccounts] : [],
+        scope_plans: scopeType === "plans" ? [...selectedPlans] : [],
+      };
+    },
+    setValue({ scope_type = "all", scope_accounts = [], scope_plans = [] } = {}) {
+      scopeType = scope_type || "all";
+      selectedAccounts = new Set(scope_accounts || []);
+      selectedPlans = new Set(scope_plans || []);
+      accountSearch = "";
+      syncTabs();
+      render();
+    },
+    render,
+  };
+}
+
+const keyModalScope = createScopeEditor($("#key-edit-scope-panel"), $("#key-scope-tabs"));
+
+function renderKeyScopeCell(k) {
+  const type = k.scope_type || "all";
+  if (type === "accounts") {
+    const list = k.scope_accounts || [];
+    const preview = list.slice(0, 2).join("、") + (list.length > 2 ? ` 等 ${list.length} 个` : "");
+    return `<div class="key-scope-cell" title="${esc(list.join("\n"))}">
+      <span class="scope-badge accounts">指定账号 · ${list.length}</span>
+      ${preview ? `<span class="scope-summary mono">${esc(preview)}</span>` : ""}
+    </div>`;
+  }
+  if (type === "plans") {
+    const plans = k.scope_plans || [];
+    return `<div class="key-scope-cell" title="${esc(plans.join(", "))}">
+      <span class="scope-badge plans">订阅轮询</span>
+      <span class="scope-plan-tags">${plans.map((p) => `<span class="account-plan" title="${esc(p)}">${esc(accountPlanText(p))}</span>`).join("")}</span>
+    </div>`;
+  }
+  return '<div class="key-scope-cell"><span class="scope-badge all">全部账号</span></div>';
+}
+
+async function refreshKeysPage() {
+  await Promise.all([loadAccounts(), loadKeys()]);
+  if (!$("#key-edit-mask").classList.contains("hidden")) keyModalScope.render();
 }
 
 async function loadKeys() {
   const body = $("#keys-body");
   try {
     const data = await api("/api/keys");
-    const keys = data.keys || [];
-    if (!keys.length) {
-      body.innerHTML = `<tr><td colspan="5" class="empty">暂无密钥，未创建时号池不校验</td></tr>`;
+    KEYS = data.keys || [];
+    if (!KEYS.length) {
+      body.innerHTML = `<tr><td colspan="6" class="empty">暂无密钥</td></tr>`;
       return;
     }
-    body.innerHTML = keys
+    body.innerHTML = KEYS
       .map(
         (k, i) => `
       <tr data-id="${k.id}">
@@ -801,30 +1065,89 @@ async function loadKeys() {
         <td>${esc(k.name || "—")}</td>
         <td><div class="key-cell"><span class="k">${esc(k.key)}</span>
           <button class="btn-sm act-copy">复制</button></div></td>
+        <td>${renderKeyScopeCell(k)}</td>
         <td class="mono">${esc(fmtTime(k.created_at) || "—")}</td>
-        <td><button class="btn-sm btn-danger act-key-del">删除</button></td>
+        <td>
+          <button class="btn-sm act-key-edit">编辑</button>
+          <button class="btn-sm btn-danger act-key-del">删除</button>
+        </td>
       </tr>`,
       )
       .join("");
   } catch (e) {
-    body.innerHTML = `<tr><td colspan="5" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
 
-async function createKey() {
-  const name = $("#key-name").value.trim();
-  const value = $("#key-value").value.trim();
-  $("#btn-key-create").disabled = true;
+function openCreateKey() {
+  editingKeyId = null;
+  $("#key-modal-title").textContent = "新建密钥";
+  $("#key-modal-value-label").textContent = "自定义密钥";
+  const valInput = $("#key-edit-value");
+  valInput.value = "";
+  valInput.readOnly = false;
+  valInput.placeholder = "自定义密钥，留空则随机生成";
+  $("#key-edit-name").value = "";
+  $("#btn-key-edit-save").textContent = "创建密钥";
+  keyModalScope.setValue({ scope_type: "all", scope_accounts: [], scope_plans: [] });
+  $("#key-edit-mask").classList.remove("hidden");
+  $("#key-edit-name").focus();
+}
+
+function openEditKey(id) {
+  const k = KEYS.find((x) => String(x.id) === String(id));
+  if (!k) return;
+  editingKeyId = k.id;
+  $("#key-modal-title").textContent = "编辑密钥";
+  $("#key-modal-value-label").textContent = "密钥";
+  const valInput = $("#key-edit-value");
+  valInput.value = k.key || "";
+  valInput.readOnly = true;
+  valInput.placeholder = "";
+  $("#key-edit-name").value = k.name || "";
+  $("#btn-key-edit-save").textContent = "保存";
+  keyModalScope.setValue({
+    scope_type: k.scope_type || "all",
+    scope_accounts: k.scope_accounts || [],
+    scope_plans: k.scope_plans || [],
+  });
+  $("#key-edit-mask").classList.remove("hidden");
+  $("#key-edit-name").focus();
+}
+
+function closeEditKey() {
+  editingKeyId = null;
+  $("#key-edit-mask").classList.add("hidden");
+}
+
+async function saveKeyModal() {
+  const name = $("#key-edit-name").value.trim();
+  const scope = keyModalScope.getValue();
+  if (scope.scope_type === "accounts" && !scope.scope_accounts.length) {
+    return showMsg("请至少选择一个账号", "err");
+  }
+  if (scope.scope_type === "plans" && !scope.scope_plans.length) {
+    return showMsg("请至少选择一个订阅套餐", "err");
+  }
+  const btn = $("#btn-key-edit-save");
+  btn.disabled = true;
   try {
-    await api("/api/keys", "POST", { name, key: value });
-    $("#key-name").value = "";
-    $("#key-value").value = "";
-    await loadKeys();
-    showMsg("密钥已创建", "ok");
+    if (editingKeyId === null) {
+      const value = $("#key-edit-value").value.trim();
+      await api("/api/keys", "POST", { name, key: value, ...scope });
+      closeEditKey();
+      await loadKeys();
+      showMsg("密钥已创建", "ok");
+    } else {
+      await api("/api/keys/update", "POST", { id: editingKeyId, name, ...scope });
+      closeEditKey();
+      await loadKeys();
+      showMsg("密钥已更新", "ok");
+    }
   } catch (e) {
-    showMsg("创建密钥失败: " + e.message, "err");
+    showMsg((editingKeyId === null ? "创建密钥失败: " : "更新密钥失败: ") + e.message, "err");
   } finally {
-    $("#btn-key-create").disabled = false;
+    btn.disabled = false;
   }
 }
 
@@ -840,6 +1163,239 @@ async function deleteKey(id) {
     showMsg("密钥已删除", "ok");
   } catch (e) {
     showMsg("删除密钥失败: " + e.message, "err");
+  }
+}
+
+let PROXY_GROUPS = [];
+let editingGroupId = null;
+let groupAssignEmail = null;
+
+async function loadProxyGroups() {
+  try {
+    const data = await api("/api/proxy-groups");
+    PROXY_GROUPS = data.groups || [];
+  } catch (e) {
+    showMsg("加载分组失败: " + e.message, "err");
+  }
+  return PROXY_GROUPS;
+}
+
+function groupById(id) {
+  return PROXY_GROUPS.find((g) => g.id === id) || null;
+}
+
+function accountGroupLabel(a) {
+  const gid = a.proxy_group_id || 0;
+  if (!gid) return "全局";
+  return (groupById(gid) || {}).name || `#${gid}`;
+}
+
+function accountGroupCell(a) {
+  const gid = a.proxy_group_id || 0;
+  if (!gid) return '<span class="account-plan">全局</span>';
+  const g = groupById(gid);
+  if (!g) return `<span class="account-plan" title="#${esc(gid)}">未知分组</span>`;
+  const label = g.enabled ? g.name : `${g.name}（已停用）`;
+  return `<span class="account-plan${g.enabled ? "" : " account-plan-disabled"}" title="${esc(label)}">${esc(label)}</span>`;
+}
+
+// 组下拉统一填充：select 在 initAdmin 时已被 TomSelect 接管，需走其 options API。
+function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组）", withDisabledSuffix = false } = {}) {
+  const options = [{ value: "0", text: globalLabel }];
+  for (const g of PROXY_GROUPS) {
+    options.push({ value: String(g.id), text: withDisabledSuffix && !g.enabled ? `${g.name}（已停用）` : g.name });
+  }
+  const target = String(value);
+  const hasTarget = options.some((o) => o.value === target);
+  if (select.tomselect) {
+    const ts = select.tomselect;
+    ts.clearOptions();
+    ts.addOptions(options);
+    ts.setValue(hasTarget ? target : "0", true);
+  } else {
+    select.innerHTML = options.map((o) => `<option value="${o.value}">${esc(o.text)}</option>`).join("");
+    select.value = hasTarget ? target : "0";
+  }
+}
+
+async function refreshProxiesPage() {
+  await loadProxyGroups();
+  renderProxyGroups();
+}
+
+function renderProxyGroups() {
+  const body = $("#proxy-groups-body");
+  if (!PROXY_GROUPS.length) {
+    body.innerHTML = `<tr><td colspan="7" class="empty">暂无分组</td></tr>`;
+    return;
+  }
+  body.innerHTML = PROXY_GROUPS
+    .map(
+      (g, i) => `
+    <tr data-id="${g.id}">
+      <td>${i + 1}</td>
+      <td>${esc(g.name)}</td>
+      <td><span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
+      <td>${g.account_count}</td>
+      <td><span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span></td>
+      <td>${esc(g.note || "—")}</td>
+      <td>
+        <button class="btn-sm act-group-edit">编辑</button>
+        <button class="btn-sm btn-danger act-group-del">删除</button>
+      </td>
+    </tr>`,
+    )
+    .join("");
+}
+
+function openProxyGroupModal(g) {
+  editingGroupId = g ? g.id : null;
+  $("#proxy-group-modal-title").textContent = g ? "编辑分组" : "新建分组";
+  $("#proxy-group-name").value = g ? g.name : "";
+  // 编辑模式代理地址必须留空：提交空串 = 后端保持原 URL 不变（避免回传脱敏串写坏凭证）。
+  $("#proxy-group-url").value = "";
+  $("#proxy-group-note").value = g ? g.note : "";
+  $("#proxy-group-enabled").checked = g ? !!g.enabled : true;
+  $("#proxy-group-url-hint").classList.toggle("hidden", !g);
+  $("#btn-proxy-group-save").textContent = g ? "保存" : "创建分组";
+  $("#proxy-group-mask").classList.remove("hidden");
+  $("#proxy-group-name").focus();
+}
+
+function closeProxyGroupModal() {
+  editingGroupId = null;
+  $("#proxy-group-mask").classList.add("hidden");
+}
+
+async function saveProxyGroupModal() {
+  const name = $("#proxy-group-name").value.trim();
+  const url = $("#proxy-group-url").value.trim();
+  const note = $("#proxy-group-note").value.trim();
+  const enabled = $("#proxy-group-enabled").checked;
+  if (!name) return showMsg("请输入分组名称", "err");
+  if (editingGroupId === null && !url) return showMsg("请输入代理地址", "err");
+  const btn = $("#btn-proxy-group-save");
+  btn.disabled = true;
+  try {
+    if (editingGroupId === null) {
+      await api("/api/proxy-groups/create", "POST", { name, proxy_url: url, note, enabled });
+      showMsg("分组已创建", "ok");
+    } else {
+      await api("/api/proxy-groups/update", "POST", { id: editingGroupId, name, proxy_url: url, note, enabled });
+      showMsg("分组已更新", "ok");
+    }
+    closeProxyGroupModal();
+    await refreshProxiesPage();
+  } catch (e) {
+    showMsg((editingGroupId === null ? "创建分组失败: " : "更新分组失败: ") + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteProxyGroup(id) {
+  const g = PROXY_GROUPS.find((x) => String(x.id) === String(id));
+  if (!g) return;
+  const ok = await confirmDialog(
+    `确认删除分组「${g.name}」？组内 ${g.account_count} 个账号将解绑回全局出口。`,
+    { title: "删除分组" },
+  );
+  if (!ok) return;
+  try {
+    await api("/api/proxy-groups/delete", "POST", { id: g.id });
+    await refreshProxiesPage();
+    await loadAccounts();
+    renderTable();
+    showMsg("分组已删除", "ok");
+  } catch (e) {
+    showMsg("删除分组失败: " + e.message, "err");
+  }
+}
+
+function openDistribute() {
+  $("#distribute-max").value = 4;
+  $("#distribute-result").innerHTML = "";
+  $("#distribute-result").classList.add("hidden");
+  $("#distribute-form").classList.remove("hidden");
+  $("#distribute-mask").classList.remove("hidden");
+  $("#distribute-max").focus();
+}
+
+function closeDistribute() {
+  $("#distribute-mask").classList.add("hidden");
+}
+
+function renderDistributeResult(data) {
+  const groups = data.groups || [];
+  const unassigned = data.unassigned || [];
+  const rows = groups
+    .map(
+      (g) =>
+        `<div class="distribute-row"><span class="distribute-name">${esc(g.name)}</span><span>新分 ${g.assigned} 个（原有 ${g.existing} 个）</span></div>`,
+    )
+    .join("");
+  const un = unassigned.length
+    ? `<div class="distribute-unassigned"><div class="distribute-unassigned-title">未能分配的账号</div><div class="mono">${esc(unassigned.join("、"))}</div></div>`
+    : "";
+  $("#distribute-form").classList.add("hidden");
+  const box = $("#distribute-result");
+  box.innerHTML = rows + un;
+  box.classList.remove("hidden");
+}
+
+async function runDistribute() {
+  const max = Number($("#distribute-max").value);
+  if (!Number.isInteger(max) || max < 1 || max > 50) {
+    return showMsg("每组上限必须是 1-50 的整数", "err");
+  }
+  const btn = $("#btn-distribute-run");
+  btn.disabled = true;
+  btn.textContent = "均分中…";
+  try {
+    const data = await api("/api/proxy-groups/distribute", "POST", { max_per_group: max });
+    renderDistributeResult(data);
+    await loadProxyGroups();
+    await loadAccounts();
+    const unassigned = (data.unassigned || []).length;
+    showMsg(unassigned ? `均分完成，${unassigned} 个账号未能分配` : "均分完成", "ok");
+  } catch (e) {
+    showMsg("均分失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "开始均分";
+  }
+}
+
+function openGroupAssign(email) {
+  const a = ACCOUNTS.find((x) => x.email === email);
+  if (!a) return;
+  groupAssignEmail = email;
+  $("#group-assign-email").textContent = email;
+  fillGroupSelect($("#group-assign-select"), { value: a.proxy_group_id || 0, withDisabledSuffix: true });
+  $("#group-assign-mask").classList.remove("hidden");
+}
+
+function closeGroupAssign() {
+  groupAssignEmail = null;
+  $("#group-assign-mask").classList.add("hidden");
+}
+
+async function saveGroupAssign() {
+  if (!groupAssignEmail) return;
+  const email = groupAssignEmail;
+  const gid = Number($("#group-assign-select").value) || 0;
+  const btn = $("#btn-group-assign-save");
+  btn.disabled = true;
+  try {
+    await api("/api/accounts/update", "POST", { email, proxy_group_id: gid });
+    closeGroupAssign();
+    await loadProxyGroups();
+    await loadAccounts();
+    showMsg("分组已更新", "ok");
+  } catch (e) {
+    showMsg("更新分组失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1065,6 +1621,7 @@ $("#btn-refresh").addEventListener("click", refreshAccountsPage);
 $("#btn-refresh-all").addEventListener("click", refreshAllAccounts);
 $("#btn-import").addEventListener("click", () => {
   $("#import-progress").classList.add("hidden");
+  fillGroupSelect($("#import-proxy-group"), { value: 0, globalLabel: "不绑定" });
   $("#import-mask").classList.remove("hidden");
   $("#import-keys").focus();
 });
@@ -1080,7 +1637,7 @@ $("#import-mask").addEventListener("click", (e) => {
 $("#btn-del-expired").addEventListener("click", deleteExpired);
 $("#btn-cfg-save").addEventListener("click", saveConfig);
 $("#btn-logout").addEventListener("click", logout);
-$("#btn-key-create").addEventListener("click", createKey);
+$("#btn-key-create").addEventListener("click", openCreateKey);
 $("#btn-test-send").addEventListener("click", sendTestChat);
 $("#btn-chat-clear").addEventListener("click", () => {
   chatHistory = [];
@@ -1166,6 +1723,7 @@ $("#keys-body").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-id]");
   if (!tr) return;
   if (e.target.classList.contains("act-key-del")) deleteKey(tr.dataset.id);
+  else if (e.target.classList.contains("act-key-edit")) openEditKey(tr.dataset.id);
   else if (e.target.classList.contains("act-copy")) {
     const key = tr.querySelector(".k")?.textContent || "";
     navigator.clipboard?.writeText(key).then(
@@ -1173,6 +1731,46 @@ $("#keys-body").addEventListener("click", (e) => {
       () => showMsg("复制失败，请手动选择", "err"),
     );
   }
+});
+$("#btn-key-edit-save").addEventListener("click", saveKeyModal);
+for (const id of ["#btn-key-edit-cancel", "#key-edit-close"]) {
+  $(id).addEventListener("click", closeEditKey);
+}
+$("#key-edit-mask").addEventListener("click", (e) => {
+  if (e.target === $("#key-edit-mask")) closeEditKey();
+});
+
+$("#btn-group-create").addEventListener("click", () => openProxyGroupModal(null));
+$("#btn-group-distribute").addEventListener("click", openDistribute);
+$("#proxy-groups-body").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr) return;
+  if (e.target.classList.contains("act-group-del")) deleteProxyGroup(tr.dataset.id);
+  else if (e.target.classList.contains("act-group-edit")) {
+    const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
+    if (g) openProxyGroupModal(g);
+  }
+});
+$("#btn-proxy-group-save").addEventListener("click", saveProxyGroupModal);
+for (const id of ["#btn-proxy-group-cancel", "#proxy-group-edit-close"]) {
+  $(id).addEventListener("click", closeProxyGroupModal);
+}
+$("#proxy-group-mask").addEventListener("click", (e) => {
+  if (e.target === $("#proxy-group-mask")) closeProxyGroupModal();
+});
+$("#btn-distribute-run").addEventListener("click", runDistribute);
+for (const id of ["#btn-distribute-cancel", "#distribute-close"]) {
+  $(id).addEventListener("click", closeDistribute);
+}
+$("#distribute-mask").addEventListener("click", (e) => {
+  if (e.target === $("#distribute-mask")) closeDistribute();
+});
+$("#btn-group-assign-save").addEventListener("click", saveGroupAssign);
+for (const id of ["#btn-group-assign-cancel", "#group-assign-close"]) {
+  $(id).addEventListener("click", closeGroupAssign);
+}
+$("#group-assign-mask").addEventListener("click", (e) => {
+  if (e.target === $("#group-assign-mask")) closeGroupAssign();
 });
 
 $("#detail-close").addEventListener("click", closeDetail);
@@ -1182,7 +1780,16 @@ $("#detail-mask").addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#detail-mask").classList.contains("hidden"))
     closeDetail();
-  if (e.key === "Escape") $("#import-mask").classList.add("hidden");
+  if (e.key === "Escape" && !$("#key-edit-mask").classList.contains("hidden"))
+    closeEditKey();
+  if (e.key === "Escape") {
+    $("#import-mask").classList.add("hidden");
+    $("#distribute-mask").classList.add("hidden");
+    if (!$("#proxy-group-mask").classList.contains("hidden"))
+      closeProxyGroupModal();
+    if (!$("#group-assign-mask").classList.contains("hidden"))
+      closeGroupAssign();
+  }
 });
 
 $("#status-tabs").addEventListener("click", (e) => {
@@ -1196,6 +1803,40 @@ $("#status-tabs").addEventListener("click", (e) => {
   tab.classList.add("active");
   renderTable();
 });
+
+function updateSortIndicators() {
+  $("#acc-head")
+    .querySelectorAll("th.sortable")
+    .forEach((th) => {
+      const active = th.dataset.sortKey === sortKey;
+      th.setAttribute(
+        "aria-sort",
+        active ? (sortDir === "asc" ? "ascending" : "descending") : "none",
+      );
+      th.classList.toggle("sort-asc", active && sortDir === "asc");
+      th.classList.toggle("sort-desc", active && sortDir === "desc");
+    });
+}
+
+// 用量列表头三态切换：降序（用量最高在前）→ 升序 → 恢复默认导入顺序。
+$("#acc-head").addEventListener("click", (e) => {
+  const btn = e.target.closest(".th-sort");
+  if (!btn) return;
+  const key = btn.closest("th").dataset.sortKey;
+  if (sortKey !== key) {
+    sortKey = key;
+    sortDir = "desc";
+  } else if (sortDir === "desc") {
+    sortDir = "asc";
+  } else {
+    sortKey = "";
+    sortDir = "desc";
+  }
+  curPage = 1;
+  updateSortIndicators();
+  renderTable();
+});
+updateSortIndicators();
 
 let searchTimer = null;
 $("#search").addEventListener("input", (e) => {
@@ -1228,6 +1869,8 @@ $("#acc-body").addEventListener("click", (e) => {
   if (e.target.classList.contains("act-refresh"))
     refreshAccount(email, e.target);
   else if (e.target.classList.contains("act-detail")) openDetail(email);
+  else if (e.target.classList.contains("act-group-assign"))
+    openGroupAssign(email);
   else if (e.target.classList.contains("act-del")) deleteOne(email);
 });
 

@@ -14,6 +14,7 @@ type Account struct {
 	Cookies          map[string]string `json:"-" gorm:"serializer:json"`
 	Status           string            `json:"status,omitempty"`
 	SubscriptionPlan string            `json:"subscription_plan"`
+	ProxyGroupID     int64             `json:"proxy_group_id"`
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`
 	Usage            *AccountUsage     `json:"usage" gorm:"serializer:json;type:text"`
@@ -59,6 +60,22 @@ func AccountByEmail(email string) *Account {
 		return nil
 	}
 	return &a
+}
+
+// AccountsInGroup 返回指定分组的全部账号邮箱。
+func AccountsInGroup(groupID int64) []string {
+	if groupID <= 0 {
+		return []string{}
+	}
+	var rows []Account
+	if err := db.Where("proxy_group_id = ?", groupID).Find(&rows).Error; err != nil {
+		return []string{}
+	}
+	emails := make([]string, 0, len(rows))
+	for i := range rows {
+		emails = append(emails, rows[i].Email)
+	}
+	return emails
 }
 
 // UpsertAccount 写入或更新账号。
