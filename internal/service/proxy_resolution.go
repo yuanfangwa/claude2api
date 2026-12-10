@@ -31,18 +31,16 @@ func ResolveAccountProxy(email string, groupID int64) string {
 }
 
 // MaskProxyURL 隐藏代理地址中的密码段，用于日志与前端展示。
+// 手工拼接而非 url.URL.String()：后者会把 *** 百分号编码成 %2A%2A%2A。
 func MaskProxyURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.User == nil {
 		return raw
 	}
-	_, hasPassword := u.User.Password()
-	if !hasPassword {
+	if _, hasPassword := u.User.Password(); !hasPassword {
 		return raw
 	}
-	safe := *u
-	safe.User = url.UserPassword(u.User.Username(), "***")
-	return safe.String()
+	return u.Scheme + "://" + u.User.Username() + ":***@" + u.Host + u.Path + u.RawQuery + u.Fragment
 }
 
 // InvalidateAccountClients 丢弃指定账号的缓存客户端，下次请求按新代理重建。
