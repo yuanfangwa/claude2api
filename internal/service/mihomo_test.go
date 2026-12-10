@@ -59,7 +59,7 @@ func TestGenerateMihomoConfig(t *testing.T) {
 	if !strings.Contains(conf, "port: 40001") || !strings.Contains(conf, "port: 40002") {
 		t.Fatalf("端口未按序生成:\n%s", conf)
 	}
-	if strings.Count(conf, "bind-address: 127.0.0.1") != 2 {
+	if strings.Count(conf, "listen: 127.0.0.1") != 2 {
 		t.Fatalf("listener 应绑定 127.0.0.1:\n%s", conf)
 	}
 	if !strings.Contains(conf, "proxy: 香港 01") || !strings.Contains(conf, "proxy: 日本 02") {

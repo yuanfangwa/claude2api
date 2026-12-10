@@ -69,11 +69,12 @@ type mihomoProvider struct {
 }
 
 type mihomoListener struct {
-	Name        string `yaml:"name"`
-	Type        string `yaml:"type"`
-	Port        int    `yaml:"port"`
-	BindAddress string `yaml:"bind-address"`
-	Proxy       string `yaml:"proxy"`
+	Name  string `yaml:"name"`
+	Type  string `yaml:"type"`
+	Port  int    `yaml:"port"`
+	// Listen 是 mihomo listener 的监听地址字段（实测 bind-address 不生效）。
+	Listen string `yaml:"listen"`
+	Proxy  string `yaml:"proxy"`
 }
 
 type mihomoConfig struct {
@@ -106,11 +107,11 @@ func GenerateMihomoConfig(nodeNames []string, portStart int, subscriptionURL str
 	}
 	for i, name := range nodeNames {
 		conf.Listeners = append(conf.Listeners, mihomoListener{
-			Name:        fmt.Sprintf("in-%d", i+1),
-			Type:        "socks",
-			Port:        portStart + i,
-			BindAddress: "127.0.0.1",
-			Proxy:       name,
+			Name:   fmt.Sprintf("in-%d", i+1),
+			Type:   "socks",
+			Port:   portStart + i,
+			Listen: "127.0.0.1",
+			Proxy:  name,
 		})
 	}
 	out, err := yaml.Marshal(&conf)
