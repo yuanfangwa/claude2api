@@ -1422,10 +1422,12 @@ async function checkRegion() {
   btn.disabled = true;
   btn.textContent = "检测中…";
   try {
-    // 单次探测最长 10 秒、5 并发，失败的出口当轮最多测 3 次：整轮可能持续一分钟上下，期间不要重复提交。
+    // 单次探测最长 10 秒、5 并发，失败的出口当轮再试一次：整轮可能持续几十秒，期间不要重复提交。
     const data = await api("/api/proxy-groups/check-region", "POST", {});
+    // 探测失败但此前识别过的组沿用上次结果（kept）。机场成片抖动时失败数会偏大，把这一点说明白。
     let msg = `检测完成：识别 ${data.detected} 个出口，受限 ${data.blocked}，失败 ${data.failed}`;
     if (data.skipped > 0) msg += `，跳过 ${data.skipped}`;
+    if (data.kept > 0) msg += `，其中 ${data.kept} 个沿用上次结果`;
     showMsg(msg, "ok");
     await refreshProxyGroupsView();
   } catch (e) {

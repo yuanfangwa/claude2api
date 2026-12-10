@@ -25,10 +25,10 @@ const (
 	regionProbeTimeout = 10 * time.Second
 	// regionProbeWorkers 并发实测的出口数上限。
 	regionProbeWorkers = 5
-	// regionProbeAttempts 是同一轮检测里每个出口的最多次数。机场节点晚高峰单次连接的
-	// 失败率很高且按次随机（8789 实测：同一时刻 curl 与程序对同一批节点的成败各异，
-	// 连续两次都失败的组从 1/9 升到 5/9），失败大多 5 秒内就返回，多给几次机会代价很小。
-	regionProbeAttempts = 3
+	// regionProbeAttempts 是同一轮检测里每个出口的最多次数。机场出口的失败有两种（8789 实测）：
+	// 节点本身不可用（任何客户端都连不上），以及持续几十秒的成片抖动——抖动里连着重试
+	// 也照样失败，靠的是隔几分钟的补测轮次。这里只多给一次机会，接住偶发的瞬断。
+	regionProbeAttempts = 2
 	// regionCheckSettleDelay 同步订阅后等 mihomo 加载节点再实测。
 	regionCheckSettleDelay = 5 * time.Second
 	// regionCatchUpRounds / regionCatchUpDelay 是后台检测仍有失败出口时的补测轮数与间隔：
@@ -200,18 +200,20 @@ type RegionInfo struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// RegionCheckResult 是一轮地区检测的汇总。
+// RegionCheckResult 是一轮地区检测的汇总。Kept 是本轮探测失败、但此前识别过而沿用
+// 上次结果的组数：机场成片抖动时失败数会偏大，界面据此说明这些组并没有丢掉结论。
 type RegionCheckResult struct {
 	Detected int          `json:"detected"`
 	Blocked  int          `json:"blocked"`
 	Failed   int          `json:"failed"`
+	Kept     int          `json:"kept"`
 	Skipped  int          `json:"skipped"`
 	Groups   []RegionInfo `json:"groups"`
 }
 
 // CheckGroupRegions 经每个分组的代理实测出口国家码并套用限制规则。同一时刻只跑一轮，
-// 已有检测在进行时返回 ok=false。首轮探测失败的出口当轮再试到 regionProbeAttempts 次；
-// 仍失败的组保持原有地区与受限状态不变。
+// 已有检测在进行时返回 ok=false。首轮探测失败的出口当轮再试一次；仍失败的组保持
+// 原有地区与受限状态不变，等下一轮检测（后台检测隔几分钟会自动补测）。
 func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 	if !regionCheckMu.TryLock() {
 		return RegionCheckResult{}, false
@@ -229,6 +231,9 @@ func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 			result.Skipped++
 		case info.Error != "":
 			result.Failed++
+			if info.Region != "" {
+				result.Kept++
+			}
 		default:
 			result.Detected++
 			if info.Reason != "" {
@@ -237,12 +242,12 @@ func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 		}
 	}
 	slog.Info("[代理分组] 出口地区检测完成", "detected", result.Detected, "blocked", result.Blocked,
-		"failed", result.Failed, "skipped", result.Skipped, "failed_groups", failedGroupNames(result.Groups))
+		"failed", result.Failed, "kept", result.Kept, "skipped", result.Skipped, "failed_groups", failedGroupNames(result.Groups))
 	return result, true
 }
 
 // retryFailedProbes 对探测失败的出口逐遍重试并写回结果，直到全部成功或达到
-// regionProbeAttempts 次。机场节点的连接失败按次随机发生，重试几次大多能过。
+// regionProbeAttempts 次。它只接得住偶发的瞬断；成片抖动要靠隔几分钟的补测轮次。
 func retryFailedProbes(groups []repository.ProxyGroup, infos []RegionInfo, keywords []string) []RegionInfo {
 	for range regionProbeAttempts - 1 {
 		failed := failedProbeIndexes(infos)
