@@ -34,7 +34,7 @@
 3. **端口规划**：`socks` listener 绑 `127.0.0.1`（字段是 `listen`，`bind-address` 不生效），端口从配置的起始值（默认 40001）按节点顺序递增。容器内自用，不对外暴露。
 4. **组同步幂等**：同步时先取全部现有组，按 note 前缀 `mihomo:` 匹配；执行"更新/新建/标记受限"三类操作，幂等可重复执行。同步**不动用户的启用开关**。
 5. **健康检测**：对"启用且未受限"组的 `host:port` 做 1.5s 超时 TCP dial（GET /api/proxy-groups 返回 `alive` 字段），前端红绿点展示；mihomo 进程状态单独接口。
-6. **设置存储**：沿用 config.yaml 体系（Settings 加 `subscription_url`、`mihomo_port_start`、`mihomo_enabled`），热更路径与现有字段一致；订阅 URL 在 GET /api/config 中脱敏。`mihomo_enabled` **默认开启**——没有它节点端口不会监听（界面无此开关，曾因默认关闭导致"同步建组但端口全不通"）。
+6. **设置存储**：沿用 config.yaml 体系（Settings 加 `subscription_url`、`mihomo_port_start`、`blocked_regions`），热更路径与现有字段一致；订阅 URL 在 GET /api/config 中脱敏。**不设 mihomo 开关**："同步订阅"总是拉起 mihomo，开机时只要同步过（配置文件已生成）就自启。曾有过一个 `mihomo_enabled` 开关，界面上没有入口，旧版本把 `false` 写进了配置文件，导致"同步成功但端口不监听、地区检测全失败"；该开关已移除，配置文件里残留的键不再有任何影响。
 
 ## 出口地区检测与过滤
 

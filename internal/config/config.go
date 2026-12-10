@@ -35,11 +35,8 @@ type Settings struct {
 	SubscriptionURL string `json:"subscription_url" yaml:"subscription_url"`
 	// MihomoPortStart 是内置 mihomo 为每个订阅节点开的本地 socks 端口起点。
 	MihomoPortStart int `json:"mihomo_port_start" yaml:"mihomo_port_start"`
-	// MihomoEnabled 控制内置 mihomo 是否随同步/启动拉起。默认开启：没有它节点端口不会监听，
-	// 只应在确有需要时（例如外部另跑 mihomo）于 config.yaml 显式关闭。
-	MihomoEnabled bool `json:"mihomo_enabled" yaml:"mihomo_enabled"`
-	// BlockedRegions 是禁用出口地区列表（逗号分隔）：同时匹配节点名关键词与
-	// 实测国家码（大小写不敏感）。命中的组在同步/检测时被过滤或禁用。
+	// BlockedRegions 是禁用地区关键词（逗号分隔）：用于尚未实测的节点名初筛，以及在
+	// Anthropic 官方支持名单内额外排除某些实测出口地区。出口是否受支持以官方名单为准。
 	BlockedRegions string `json:"blocked_regions" yaml:"blocked_regions"`
 }
 
@@ -69,7 +66,7 @@ func Load() {
 	}
 	configPath = filepath.Join(baseDir, "config.yaml")
 	ensureConfig(configPath)
-	current = Settings{WebHost: "127.0.0.1", WebPort: 8787, WebUCHost: "localhost", StatusCheckIntervalSeconds: 21600, ChatDelete: true, MaxChatHistoryLength: 12000, MihomoPortStart: 40001, MihomoEnabled: true, BlockedRegions: defaultBlockedRegions}
+	current = Settings{WebHost: "127.0.0.1", WebPort: 8787, WebUCHost: "localhost", StatusCheckIntervalSeconds: 21600, ChatDelete: true, MaxChatHistoryLength: 12000, MihomoPortStart: 40001, BlockedRegions: defaultBlockedRegions}
 	data, _ := os.ReadFile(configPath)
 	_ = yaml.Unmarshal(data, &current)
 	current.Proxy = strings.TrimSpace(current.Proxy)
@@ -184,8 +181,6 @@ func Update(patch map[string]any) Settings {
 			current.SubscriptionURL = strings.TrimSpace(fmt.Sprint(v))
 		case "mihomo_port_start":
 			current.MihomoPortStart = mustAtoi(v)
-		case "mihomo_enabled":
-			current.MihomoEnabled = mustBool(v)
 		case "blocked_regions":
 			current.BlockedRegions = strings.TrimSpace(fmt.Sprint(v))
 		}

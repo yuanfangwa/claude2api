@@ -19,8 +19,8 @@ func main() {
 	service.StartAccountStatusMonitor()
 	// 定时复测各出口地区：机场出口会变，受限状态需要跟随。
 	service.StartRegionCheckLoop()
-	// 容器重启后恢复内置 mihomo：仅当已启用且此前同步过订阅（配置文件已生成）。
-	if config.Get().MihomoEnabled && service.MihomoConfigExists() {
+	// 容器重启后恢复内置 mihomo：此前同步过订阅（配置文件已生成）才自启。
+	if service.MihomoConfigExists() {
 		if err := service.EnsureMihomoRunning(); err != nil {
 			// 启动失败不阻断主服务：组端口不可达时请求走换号容错。
 			slog.Warn("[mihomo] 开机自启失败", "err", err)

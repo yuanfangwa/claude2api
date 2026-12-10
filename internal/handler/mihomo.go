@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
 	"claude2api/internal/config"
@@ -14,7 +15,6 @@ func AdminMihomoStatus(c *gin.Context) {
 	cfg := config.Get()
 	c.JSON(http.StatusOK, gin.H{
 		"running":             service.MihomoRunning(),
-		"enabled":             cfg.MihomoEnabled,
 		"subscription_masked": service.MaskSubscriptionURL(cfg.SubscriptionURL),
 		"configured":          cfg.SubscriptionURL != "",
 		"port_start":          cfg.MihomoPortStart,
@@ -49,17 +49,23 @@ func AdminMihomoSync(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	// 同步即拉起 mihomo：配置已变更，重启子进程加载新 listeners。
+	// 这里不设开关——端口不监听时托管组全部不可用，开关只会留下"同步成功但不通"的陷阱。
 	started := false
-	if cfg.MihomoEnabled {
-		// 配置已变更，重启子进程加载新 listeners。
-		if err := service.RestartMihomo(); err != nil {
-			// 分组已同步，进程启动失败仅提示（账号请求会走容错语义）。
-			c.JSON(http.StatusOK, gin.H{"nodes": len(nodes), "stats": stats, "started": false, "warning": err.Error()})
-			return
-		}
+	var warning string
+	if err := service.RestartMihomo(); err != nil {
+		// 分组已同步，进程启动失败仅提示（账号请求会走容错语义）。
+		warning = err.Error()
+	} else {
 		started = true
 		// 等节点加载完成后后台实测各出口地区，结果稍后出现在分组列表。
 		service.ScheduleRegionCheckAfterSync()
+	}
+	slog.Info("[mihomo] 同步完成", "nodes", len(nodes), "created", stats.Created, "updated", stats.Updated,
+		"disabled", stats.Disabled, "blocked", stats.Blocked, "started", started, "warning", warning)
+	if warning != "" {
+		c.JSON(http.StatusOK, gin.H{"nodes": len(nodes), "stats": stats, "started": false, "warning": warning})
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"nodes": len(nodes), "stats": stats, "started": started})
 }

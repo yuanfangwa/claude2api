@@ -35,9 +35,6 @@ func TestParseBlockedRegions(t *testing.T) {
 func TestLoadDefaults(t *testing.T) {
 	cfg := loadFrom(t, "")
 
-	if !cfg.MihomoEnabled {
-		t.Error("内置 mihomo 应默认开启，否则同步后节点端口不会监听")
-	}
 	if cfg.MihomoPortStart != 40001 {
 		t.Errorf("端口起点默认值异常: %d", cfg.MihomoPortStart)
 	}
@@ -57,10 +54,8 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadExplicitOverrides(t *testing.T) {
-	cfg := loadFrom(t, "mihomo_enabled: false\nblocked_regions: \"\"\n")
-	if cfg.MihomoEnabled {
-		t.Error("显式关闭应生效")
-	}
+	// 历史版本写入的 mihomo_enabled 开关已废弃：留在配置文件里也不应有任何影响。
+	loadFrom(t, "mihomo_enabled: false\nblocked_regions: \"\"\n")
 	if len(BlockedRegionList()) != 0 {
 		t.Errorf("显式清空后不应回填默认名单: %v", BlockedRegionList())
 	}
