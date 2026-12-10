@@ -62,6 +62,22 @@ func AccountByEmail(email string) *Account {
 	return &a
 }
 
+// AccountsInGroup 返回指定分组的全部账号邮箱。
+func AccountsInGroup(groupID int64) []string {
+	if groupID <= 0 {
+		return []string{}
+	}
+	var rows []Account
+	if err := db.Where("proxy_group_id = ?", groupID).Find(&rows).Error; err != nil {
+		return []string{}
+	}
+	emails := make([]string, 0, len(rows))
+	for i := range rows {
+		emails = append(emails, rows[i].Email)
+	}
+	return emails
+}
+
 // UpsertAccount 写入或更新账号。
 func UpsertAccount(a *Account) error {
 	return db.Clauses(clause.OnConflict{

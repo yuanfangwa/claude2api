@@ -137,3 +137,60 @@ func TestCountAccountsByGroup(t *testing.T) {
 		t.Fatal("未分组账号不应计入任何组")
 	}
 }
+
+func TestProxyGroupIDSurvivesUpsertAndRefresh(t *testing.T) {
+	setupTestDB(t)
+
+	g := &ProxyGroup{Name: "存活组", ProxyURL: "socks5://u:p@1.2.3.4:1080", Enabled: true}
+	if err := UpsertProxyGroup(g); err != nil {
+		t.Fatalf("建组失败: %v", err)
+	}
+	a := &Account{Email: "a@example.com", ProxyGroupID: g.ID}
+	if err := UpsertAccount(a); err != nil {
+		t.Fatalf("插入账号失败: %v", err)
+	}
+
+	// 模拟重复导入同一邮箱（Upsert 的 DoUpdates 列表不含 proxy_group_id）。
+	re := &Account{Email: "a@example.com", Status: "active", SubscriptionPlan: "claude_pro"}
+	if err := UpsertAccount(re); err != nil {
+		t.Fatalf("重复导入失败: %v", err)
+	}
+	got := AccountByEmail("a@example.com")
+	if got == nil || got.ProxyGroupID != g.ID {
+		t.Fatalf("重复导入不应冲掉分组绑定: %+v", got)
+	}
+
+	// 模拟刷新回写（UpdateAccount 改状态字段）。
+	if !UpdateAccount("a@example.com", func(x *Account) { x.Status = "active"; x.OrgUUID = "org-1" }) {
+		t.Fatal("刷新回写失败")
+	}
+	got = AccountByEmail("a@example.com")
+	if got == nil || got.ProxyGroupID != g.ID {
+		t.Fatalf("刷新回写不应冲掉分组绑定: %+v", got)
+	}
+}
+
+func TestAccountsInGroup(t *testing.T) {
+	setupTestDB(t)
+
+	g := &ProxyGroup{Name: "枚举组", ProxyURL: "socks5://u:p@1.2.3.4:1080", Enabled: true}
+	if err := UpsertProxyGroup(g); err != nil {
+		t.Fatalf("建组失败: %v", err)
+	}
+	for _, email := range []string{"in1@example.com", "in2@example.com"} {
+		if err := UpsertAccount(&Account{Email: email, ProxyGroupID: g.ID}); err != nil {
+			t.Fatalf("插入账号失败: %v", err)
+		}
+	}
+	if err := UpsertAccount(&Account{Email: "out@example.com"}); err != nil {
+		t.Fatalf("插入未分组账号失败: %v", err)
+	}
+
+	emails := AccountsInGroup(g.ID)
+	if len(emails) != 2 {
+		t.Fatalf("组内应有两账号: %v", emails)
+	}
+	if len(AccountsInGroup(99999)) != 0 {
+		t.Fatal("空组应返回空列表")
+	}
+}

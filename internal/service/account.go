@@ -15,6 +15,7 @@ type PublicAccount struct {
 	OrgUUID          string                    `json:"org_uuid"`
 	Status           string                    `json:"status,omitempty"`
 	SubscriptionPlan string                    `json:"subscription_plan"`
+	ProxyGroupID     int64                     `json:"proxy_group_id"`
 	CreatedAt        time.Time                 `json:"created_at"`
 	UpdatedAt        time.Time                 `json:"updated_at"`
 	HasSession       bool                      `json:"has_session"`
@@ -52,6 +53,7 @@ func PublicAccountView(account *repository.Account) *PublicAccount {
 		OrgUUID:          account.OrgUUID,
 		Status:           account.Status,
 		SubscriptionPlan: account.SubscriptionPlan,
+		ProxyGroupID:     account.ProxyGroupID,
 		CreatedAt:        account.CreatedAt,
 		UpdatedAt:        account.UpdatedAt,
 		HasSession:       SessionKey(account) != "",
