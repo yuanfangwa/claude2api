@@ -151,13 +151,23 @@ func AdminRefreshAccount(c *gin.Context) {
 }
 
 func AdminGetConfig(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"config": config.Get()})
+	cfg := config.Get()
+	cfg.SubscriptionURL = service.MaskSubscriptionURL(cfg.SubscriptionURL)
+	c.JSON(http.StatusOK, gin.H{"config": cfg})
 }
 
 func AdminUpdateConfig(c *gin.Context) {
 	var patch map[string]any
 	_ = c.ShouldBindJSON(&patch)
+	// 订阅链接脱敏语义：回传空串或脱敏串 = 不修改；只有明文新值才生效。
+	if v, ok := patch["subscription_url"]; ok {
+		s := strings.TrimSpace(fmt.Sprint(v))
+		if s == "" || s == service.MaskSubscriptionURL(config.Get().SubscriptionURL) {
+			delete(patch, "subscription_url")
+		}
+	}
 	cfg := config.Update(patch)
+	cfg.SubscriptionURL = service.MaskSubscriptionURL(cfg.SubscriptionURL)
 	slog.Info("[配置] 已更新配置项", "keys", configKeys(patch))
 	c.JSON(http.StatusOK, gin.H{"config": cfg})
 }

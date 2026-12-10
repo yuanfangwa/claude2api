@@ -17,5 +17,12 @@ func main() {
 	}
 	defer repository.CloseDB()
 	service.StartAccountStatusMonitor()
+	// 容器重启后恢复内置 mihomo：仅当已启用且配置文件存在（此前同步过订阅）。
+	if cfg := config.Get(); cfg.MihomoEnabled && cfg.SubscriptionURL != "" {
+		if err := service.EnsureMihomoRunning(); err != nil {
+			// 启动失败不阻断主服务：组端口不可达时请求走换号容错。
+			slog.Warn("[mihomo] 开机自启失败", "err", err)
+		}
+	}
 	router.RunServer()
 }

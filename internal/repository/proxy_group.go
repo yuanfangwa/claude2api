@@ -111,6 +111,16 @@ func DeleteProxyGroup(id int64) error {
 	})
 }
 
+// UpdateProxyGroup 修改指定分组（不触发名称唯一性校验，调用方保证）。
+func UpdateProxyGroup(id int64, mutate func(*ProxyGroup)) bool {
+	g, ok := ProxyGroupByID(id)
+	if !ok {
+		return false
+	}
+	mutate(&g)
+	return db.Save(&g).Error == nil
+}
+
 // CountAccountsByGroup 统计各分组的绑定账号数（未分组不计入）。
 func CountAccountsByGroup() map[int64]int {
 	out := map[int64]int{}

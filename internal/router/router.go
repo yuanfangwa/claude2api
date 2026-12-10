@@ -46,6 +46,10 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/proxy-groups/distribute", handler.AdminDistributeProxyGroups)
 	admin.POST("/accounts/update", handler.AdminUpdateAccountProxy)
 
+	admin.GET("/mihomo/status", handler.AdminMihomoStatus)
+	admin.POST("/mihomo/sync", handler.AdminMihomoSync)
+	admin.POST("/mihomo/stop", handler.AdminMihomoStop)
+
 	admin.GET("/logs", handler.AdminListLogs)
 	admin.GET("/usage", handler.AdminUsage)
 	admin.GET("/logs/:id", handler.AdminGetLog)

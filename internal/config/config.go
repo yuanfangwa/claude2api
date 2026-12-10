@@ -25,6 +25,12 @@ type Settings struct {
 	MaxChatHistoryLength       int    `json:"max_chat_history_length" yaml:"max_history_length"`
 	RemoveInvalidAccount       bool   `json:"remove_invalid_account" yaml:"remove_invalid_account"`
 	DetailedAPILog             bool   `json:"detailed_api_log" yaml:"detailed_api_log"`
+	// SubscriptionURL 是机场 clash 格式订阅链接（含 token，敏感：脱敏展示）。
+	SubscriptionURL string `json:"subscription_url" yaml:"subscription_url"`
+	// MihomoPortStart 是内置 mihomo 为每个订阅节点开的本地 socks 端口起点。
+	MihomoPortStart int `json:"mihomo_port_start" yaml:"mihomo_port_start"`
+	// MihomoEnabled 控制内置 mihomo 是否随同步启动。
+	MihomoEnabled bool `json:"mihomo_enabled" yaml:"mihomo_enabled"`
 }
 
 var (
@@ -53,10 +59,14 @@ func Load() {
 	}
 	configPath = filepath.Join(baseDir, "config.yaml")
 	ensureConfig(configPath)
-	current = Settings{WebHost: "127.0.0.1", WebPort: 8787, WebUCHost: "localhost", StatusCheckIntervalSeconds: 21600, ChatDelete: true, MaxChatHistoryLength: 12000}
+	current = Settings{WebHost: "127.0.0.1", WebPort: 8787, WebUCHost: "localhost", StatusCheckIntervalSeconds: 21600, ChatDelete: true, MaxChatHistoryLength: 12000, MihomoPortStart: 40001}
 	data, _ := os.ReadFile(configPath)
 	_ = yaml.Unmarshal(data, &current)
 	current.Proxy = strings.TrimSpace(current.Proxy)
+	current.SubscriptionURL = strings.TrimSpace(current.SubscriptionURL)
+	if current.MihomoPortStart <= 0 {
+		current.MihomoPortStart = 40001
+	}
 	current.AdminPassword = strings.TrimSpace(current.AdminPassword)
 	current.WebHost = strings.TrimSpace(current.WebHost)
 	if current.WebHost == "" {
@@ -134,6 +144,12 @@ func Update(patch map[string]any) Settings {
 			current.RemoveInvalidAccount = mustBool(v)
 		case "detailed_api_log":
 			current.DetailedAPILog = mustBool(v)
+		case "subscription_url":
+			current.SubscriptionURL = strings.TrimSpace(fmt.Sprint(v))
+		case "mihomo_port_start":
+			current.MihomoPortStart = mustAtoi(v)
+		case "mihomo_enabled":
+			current.MihomoEnabled = mustBool(v)
 		}
 	}
 	writeConfig()

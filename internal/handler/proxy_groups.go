@@ -16,6 +16,13 @@ import (
 const maxDistributePerGroup = 50
 
 func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
+	// enabled 组做端口存活探测（socket 不存在时前端可见），禁用组不探测。
+	alive := false
+	if g.Enabled {
+		if addr := service.ProxyHostPort(g.ProxyURL); addr != "" {
+			alive = service.ProbePort(addr)
+		}
+	}
 	return gin.H{
 		"id":               g.ID,
 		"name":             g.Name,
@@ -24,6 +31,8 @@ func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
 		"note":             g.Note,
 		"created_at":       g.CreatedAt,
 		"account_count":    counts[g.ID],
+		"alive":            alive,
+		"mihomo":           strings.HasPrefix(g.Note, "mihomo:"),
 	}
 }
 
