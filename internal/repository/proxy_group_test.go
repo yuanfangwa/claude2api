@@ -194,3 +194,54 @@ func TestAccountsInGroup(t *testing.T) {
 		t.Fatal("空组应返回空列表")
 	}
 }
+
+func TestUpsertProxyGroupPreservesSystemFields(t *testing.T) {
+	setupTestDB(t)
+
+	g := &ProxyGroup{Name: "保留组", ProxyURL: "socks5://1.1.1.1:1", Enabled: true}
+	if err := UpsertProxyGroup(g); err != nil {
+		t.Fatalf("建组失败: %v", err)
+	}
+	if !UpdateProxyGroup(g.ID, func(x *ProxyGroup) {
+		x.Region = "HK"
+		x.BlockedReason = "出口地区受限：HK"
+	}) {
+		t.Fatal("写入系统字段失败")
+	}
+
+	// 编辑接口的提交方式：全新结构体只带可编辑字段。
+	edit := &ProxyGroup{ID: g.ID, Name: "保留组改名", ProxyURL: "socks5://2.2.2.2:2", Enabled: false, Note: "手改"}
+	if err := UpsertProxyGroup(edit); err != nil {
+		t.Fatalf("编辑失败: %v", err)
+	}
+	got, _ := ProxyGroupByID(g.ID)
+	if got.Region != "HK" || got.BlockedReason != "出口地区受限：HK" {
+		t.Fatalf("编辑不应清掉实测地区与受限状态: %+v", got)
+	}
+	if got.Name != "保留组改名" || got.ProxyURL != "socks5://2.2.2.2:2" || got.Enabled || got.Note != "手改" {
+		t.Fatalf("可编辑字段未更新: %+v", got)
+	}
+	if got.CreatedAt == "" {
+		t.Fatal("编辑不应清掉创建时间")
+	}
+}
+
+func TestBlockedProxyGroupIDs(t *testing.T) {
+	setupTestDB(t)
+
+	ok := &ProxyGroup{Name: "正常组", ProxyURL: "socks5://1.1.1.1:1", Enabled: true}
+	blocked := &ProxyGroup{Name: "受限组", ProxyURL: "socks5://2.2.2.2:2", Enabled: true, BlockedReason: "出口地区受限：HK"}
+	for _, g := range []*ProxyGroup{ok, blocked} {
+		if err := UpsertProxyGroup(g); err != nil {
+			t.Fatalf("建组失败: %v", err)
+		}
+	}
+	if blocked.BlockedReason != "出口地区受限：HK" {
+		t.Fatalf("新建时受限状态应落库: %+v", blocked)
+	}
+
+	ids := BlockedProxyGroupIDs()
+	if len(ids) != 1 || !ids[blocked.ID] || ids[ok.ID] {
+		t.Fatalf("受限组集合异常: %v", ids)
+	}
+}

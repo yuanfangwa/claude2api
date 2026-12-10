@@ -18,6 +18,11 @@ type ProxyGroup struct {
 	Enabled   bool   `json:"enabled" gorm:"not null"`
 	Note      string `json:"note" gorm:"not null;default:''"`
 	CreatedAt string `json:"created_at" gorm:"not null;default:''"`
+	// Region 是最近一次实测的出口国家码（ISO 3166-1 alpha-2），空表示未检测。
+	Region string `json:"region" gorm:"not null;default:''"`
+	// BlockedReason 非空表示该组被系统限制：组内账号不参与调度、刷新与均分。
+	// 启用开关（Enabled）归用户，受限状态归系统，两者相互独立。
+	BlockedReason string `json:"blocked_reason" gorm:"not null;default:''"`
 }
 
 // TableName 指定表名。
@@ -97,8 +102,26 @@ func UpsertProxyGroup(g *ProxyGroup) error {
 	if db.First(&existing, g.ID).Error != nil {
 		return errors.New("分组不存在")
 	}
-	g.CreatedAt = existing.CreatedAt
-	return db.Save(g).Error
+	// 只更新可编辑字段：创建时间、实测地区与受限状态不被编辑接口清掉。
+	existing.Name, existing.ProxyURL, existing.Enabled, existing.Note = g.Name, g.ProxyURL, g.Enabled, g.Note
+	if err := db.Save(&existing).Error; err != nil {
+		return err
+	}
+	*g = existing
+	return nil
+}
+
+// BlockedProxyGroupIDs 返回受限分组（blocked_reason 非空）的 ID 集合。
+func BlockedProxyGroupIDs() map[int64]bool {
+	var ids []int64
+	if err := db.Model(&ProxyGroup{}).Where("blocked_reason <> ''").Pluck("id", &ids).Error; err != nil {
+		return map[int64]bool{}
+	}
+	out := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
 }
 
 // DeleteProxyGroup 删除分组并解绑组内账号（单事务，避免脏绑定）。

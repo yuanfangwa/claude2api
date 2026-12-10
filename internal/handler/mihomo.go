@@ -13,11 +13,11 @@ import (
 func AdminMihomoStatus(c *gin.Context) {
 	cfg := config.Get()
 	c.JSON(http.StatusOK, gin.H{
-		"running":            service.MihomoRunning(),
-		"enabled":            cfg.MihomoEnabled,
+		"running":             service.MihomoRunning(),
+		"enabled":             cfg.MihomoEnabled,
 		"subscription_masked": service.MaskSubscriptionURL(cfg.SubscriptionURL),
-		"configured":         cfg.SubscriptionURL != "",
-		"port_start":         cfg.MihomoPortStart,
+		"configured":          cfg.SubscriptionURL != "",
+		"port_start":          cfg.MihomoPortStart,
 	})
 }
 
@@ -42,7 +42,9 @@ func AdminMihomoSync(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	stats, err := service.SyncMihomoGroups(nodes, cfg.MihomoPortStart)
+	// 节点名初筛 + 分组同步；真实出口地区在 mihomo 拉起后由地区检测确定。
+	planned := service.PlanMihomoNodes(nodes, cfg.MihomoPortStart, config.BlockedRegionList())
+	stats, err := service.SyncMihomoGroups(planned)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -56,6 +58,8 @@ func AdminMihomoSync(c *gin.Context) {
 			return
 		}
 		started = true
+		// 等节点加载完成后后台实测各出口地区，结果稍后出现在分组列表。
+		service.ScheduleRegionCheckAfterSync()
 	}
 	c.JSON(http.StatusOK, gin.H{"nodes": len(nodes), "stats": stats, "started": started})
 }

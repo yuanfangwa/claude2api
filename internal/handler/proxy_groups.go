@@ -2,9 +2,10 @@ package handler
 
 import (
 	"errors"
-	"net/http"
 	"log/slog"
+	"net/http"
 	"strings"
+	"sync"
 
 	"claude2api/internal/repository"
 	"claude2api/internal/service"
@@ -15,14 +16,11 @@ import (
 // maxDistributePerGroup 是一键均分每组上限的硬边界，防误操作把大量账号塞进一组。
 const maxDistributePerGroup = 50
 
+// aliveProbeWorkers 限制列表接口里并发探测端口的上限（远端失联代理每个要等满超时）。
+const aliveProbeWorkers = 8
+
+// proxyGroupView 输出单个分组的前端视图。代理地址只给脱敏值，凭证不出后端。
 func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
-	// enabled 组做端口存活探测（socket 不存在时前端可见），禁用组不探测。
-	alive := false
-	if g.Enabled {
-		if addr := service.ProxyHostPort(g.ProxyURL); addr != "" {
-			alive = service.ProbePort(addr)
-		}
-	}
 	return gin.H{
 		"id":               g.ID,
 		"name":             g.Name,
@@ -31,19 +29,41 @@ func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
 		"note":             g.Note,
 		"created_at":       g.CreatedAt,
 		"account_count":    counts[g.ID],
-		"alive":            alive,
-		"mihomo":           strings.HasPrefix(g.Note, "mihomo:"),
+		"alive":            false,
+		"mihomo":           service.IsManagedGroup(g.Note),
+		"region":           g.Region,
+		"region_label":     service.RegionDisplayName(g.Region),
+		"blocked":          g.BlockedReason != "",
+		"blocked_reason":   g.BlockedReason,
 	}
+}
+
+// proxyGroupViews 输出分组列表，并发探测"启用且未受限"组的端口存活
+// （socket 不存在时前端可见）；受限组不再探测。
+func proxyGroupViews(groups []repository.ProxyGroup, counts map[int64]int) []gin.H {
+	views := make([]gin.H, len(groups))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, aliveProbeWorkers)
+	for i, g := range groups {
+		views[i] = proxyGroupView(g, counts)
+		if !g.Enabled || g.BlockedReason != "" {
+			continue
+		}
+		wg.Add(1)
+		go func(view gin.H, addr string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			view["alive"] = service.ProbePort(addr)
+		}(views[i], service.ProxyHostPort(g.ProxyURL))
+	}
+	wg.Wait()
+	return views
 }
 
 func AdminListProxyGroups(c *gin.Context) {
 	groups := repository.ListProxyGroups()
-	counts := repository.CountAccountsByGroup()
-	out := make([]gin.H, 0, len(groups))
-	for _, g := range groups {
-		out = append(out, proxyGroupView(g, counts))
-	}
-	c.JSON(http.StatusOK, gin.H{"groups": out})
+	c.JSON(http.StatusOK, gin.H{"groups": proxyGroupViews(groups, repository.CountAccountsByGroup())})
 }
 
 func AdminCreateProxyGroup(c *gin.Context) {
@@ -89,7 +109,12 @@ func AdminUpdateProxyGroup(c *gin.Context) {
 	if trimmed != "" && trimmed != service.MaskProxyURL(old.ProxyURL) {
 		finalURL = trimmed
 	}
-	g := repository.ProxyGroup{ID: body.ID, Name: body.Name, ProxyURL: finalURL, Enabled: body.Enabled, Note: body.Note}
+	note := strings.TrimSpace(body.Note)
+	if service.IsManagedGroup(old.Note) {
+		// 托管组以 note 里的节点名作为身份标识，编辑不得改写（否则该组脱离托管）。
+		note = old.Note
+	}
+	g := repository.ProxyGroup{ID: body.ID, Name: body.Name, ProxyURL: finalURL, Enabled: body.Enabled, Note: note}
 	if err := repository.UpsertProxyGroup(&g); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -134,10 +159,10 @@ func AdminDistributeProxyGroups(c *gin.Context) {
 		return
 	}
 
-	// 仅启用组参与；按 ID 升序轮询分配，容量为上限减去组内现有总数。
+	// 仅"启用且未受限"的组参与；按 ID 升序轮询分配，容量为上限减去组内现有总数。
 	enabled := make([]repository.ProxyGroup, 0)
 	for _, g := range repository.ListProxyGroups() {
-		if g.Enabled {
+		if g.Enabled && g.BlockedReason == "" {
 			enabled = append(enabled, g)
 		}
 	}
@@ -204,13 +229,27 @@ func AdminUpdateAccountProxy(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// validateImportGroup 校验导入/改组时的分组 ID：0 表示不绑定。
+// validateImportGroup 校验导入/改组时的分组 ID：0 表示不绑定；受限组不能绑定账号。
 func validateImportGroup(groupID int64) error {
 	if groupID == 0 {
 		return nil
 	}
-	if _, ok := repository.ProxyGroupByID(groupID); !ok {
+	g, ok := repository.ProxyGroupByID(groupID)
+	if !ok {
 		return errors.New("出口分组不存在")
 	}
+	if g.BlockedReason != "" {
+		return errors.New("该分组出口受限（" + g.BlockedReason + "），不能绑定账号")
+	}
 	return nil
+}
+
+// AdminCheckProxyGroupRegions 经每个分组的出口实测地区并套用限制规则。
+func AdminCheckProxyGroupRegions(c *gin.Context) {
+	result, ok := service.CheckGroupRegions()
+	if !ok {
+		c.JSON(http.StatusConflict, gin.H{"error": "地区检测正在进行中，请稍后再试"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }

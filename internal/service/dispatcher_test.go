@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"testing"
+	"time"
 
 	"claude2api/internal/config"
 	"claude2api/internal/repository"
@@ -120,5 +121,100 @@ func TestClientForAccountUsesGroupProxy(t *testing.T) {
 	}
 	if c := apiClients["plain@example.com"]; c == nil || c.proxy != "http://global:2" {
 		t.Fatalf("未分组账号应使用全局代理: %+v", c)
+	}
+}
+
+func TestPickAPIAccountSkipsBlockedGroups(t *testing.T) {
+	setupSyncTest(t)
+	t.Cleanup(func() {
+		apiIndexLock.Lock()
+		apiIndexes = map[int64]int{}
+		apiClients = map[string]*accountClient{}
+		apiIndexLock.Unlock()
+	})
+
+	models := []repository.AccountModel{{ID: "claude-sonnet-4-6", Name: "Sonnet", Thinking: true}}
+	okGroup := &repository.ProxyGroup{Name: "正常组", ProxyURL: "socks5://10.0.0.1:1080", Enabled: true}
+	blockedGroup := &repository.ProxyGroup{
+		Name: "受限组", ProxyURL: "socks5://10.0.0.2:1080", Enabled: true,
+		BlockedReason: RegionRestriction("HK", nil),
+	}
+	for _, g := range []*repository.ProxyGroup{okGroup, blockedGroup} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []*repository.Account{
+		{Email: "ok@example.com", Status: "active", SubscriptionPlan: "claude_pro", Cookies: map[string]string{"sessionKey": "k1"}, Models: models, ProxyGroupID: okGroup.ID},
+		{Email: "blocked@example.com", Status: "active", SubscriptionPlan: "claude_pro", Cookies: map[string]string{"sessionKey": "k2"}, Models: models, ProxyGroupID: blockedGroup.ID},
+	} {
+		if err := repository.UpsertAccount(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 受限组的账号不参与调度：怎么轮询都选不到它。
+	for i := 0; i < 6; i++ {
+		acct := pickAPIAccount("claude-sonnet-4-6", nil)
+		if acct == nil || acct.Email != "ok@example.com" {
+			t.Fatalf("受限组账号不应被选中: %+v", acct)
+		}
+	}
+
+	// 解除受限后恢复参与轮询。
+	repository.UpdateProxyGroup(blockedGroup.ID, func(x *repository.ProxyGroup) { x.BlockedReason = "" })
+	seen := map[string]int{}
+	for i := 0; i < 4; i++ {
+		seen[pickAPIAccount("claude-sonnet-4-6", nil).Email]++
+	}
+	if seen["blocked@example.com"] != 2 || seen["ok@example.com"] != 2 {
+		t.Fatalf("解除受限后应恢复轮询: %v", seen)
+	}
+}
+
+func TestPickAPIAccountAllBlocked(t *testing.T) {
+	setupSyncTest(t)
+	t.Cleanup(func() {
+		apiIndexLock.Lock()
+		apiIndexes = map[int64]int{}
+		apiClients = map[string]*accountClient{}
+		apiIndexLock.Unlock()
+	})
+
+	models := []repository.AccountModel{{ID: "claude-sonnet-4-6", Name: "Sonnet", Thinking: true}}
+	blockedGroup := &repository.ProxyGroup{Name: "受限组", ProxyURL: "socks5://10.0.0.2:1080", Enabled: true, BlockedReason: nodeVanishedReason}
+	if err := repository.UpsertProxyGroup(blockedGroup); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.UpsertAccount(&repository.Account{
+		Email: "only@example.com", Status: "active", SubscriptionPlan: "claude_pro", Cookies: map[string]string{"sessionKey": "k2"}, Models: models, ProxyGroupID: blockedGroup.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if acct := pickAPIAccount("claude-sonnet-4-6", nil); acct != nil {
+		t.Fatalf("全部账号受限时应返回无可用账号: %+v", acct)
+	}
+}
+
+func TestRefreshAccountSkipsBlockedGroup(t *testing.T) {
+	setupSyncTest(t)
+	blockedGroup := &repository.ProxyGroup{Name: "受限组", ProxyURL: "socks5://10.0.0.2:1080", Enabled: true, BlockedReason: RegionRestriction("HK", nil)}
+	if err := repository.UpsertProxyGroup(blockedGroup); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.UpsertAccount(&repository.Account{
+		Email: "a@example.com", Status: "active", Cookies: map[string]string{"sessionKey": "sk-test"}, ProxyGroupID: blockedGroup.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 受限组的账号完全静默：不发起任何上游请求，状态原样保留。
+	start := time.Now()
+	acct, removed := RefreshAccount("a@example.com")
+	if removed || acct == nil || acct.Status != "active" {
+		t.Fatalf("受限组账号刷新应原样返回: acct=%+v removed=%v", acct, removed)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("受限组账号不应发起上游请求（耗时 %v）", elapsed)
 	}
 }

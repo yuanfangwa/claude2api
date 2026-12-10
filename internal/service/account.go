@@ -89,6 +89,11 @@ func RefreshAccount(email string) (*repository.Account, bool) {
 	if sessionKey == "" {
 		return nil, false
 	}
+	// 出口分组受限的账号完全静默：刷新也不走该出口，避免从禁用地区访问上游。
+	if repository.BlockedProxyGroupIDs()[account.ProxyGroupID] {
+		slog.Info("[账号刷新] 出口分组受限，跳过刷新", "email", email, "group_id", account.ProxyGroupID)
+		return account, false
+	}
 
 	client := NewClaudeAI(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
 	info, err := client.GetUserInfo()

@@ -50,14 +50,21 @@ func clientForAccount(acct *repository.Account) *accountClient {
 	return clientFor(acct, ResolveAccountProxy(acct.Email, acct.ProxyGroupID))
 }
 
-// pickAPIAccount 在密钥作用域内轮询可用账号。
+// pickAPIAccount 在密钥作用域内轮询可用账号；出口分组受限的账号不参与。
 func pickAPIAccount(model string, apiKey *repository.APIKey) *repository.Account {
 	accounts := repository.LoadAccounts()
+	blockedGroups := repository.BlockedProxyGroupIDs()
 	usable := make([]repository.Account, 0, len(accounts))
 	active := map[string]bool{}
+	skippedBlocked := 0
 	for i := range accounts {
 		if AccountUsable(&accounts[i]) {
 			active[accounts[i].Email] = true
+			// 受限组（出口地区不支持/节点已移除）的账号整体静默，避免从禁用地区访问上游。
+			if blockedGroups[accounts[i].ProxyGroupID] {
+				skippedBlocked++
+				continue
+			}
 			if apiKey.AllowsAccount(&accounts[i]) && AccountSupportsModel(&accounts[i], model) {
 				usable = append(usable, accounts[i])
 			}
@@ -71,6 +78,9 @@ func pickAPIAccount(model string, apiKey *repository.APIKey) *repository.Account
 	}
 	if len(usable) == 0 {
 		apiIndexLock.Unlock()
+		if skippedBlocked > 0 {
+			slog.Warn("[代理分组] 无可用账号：有账号因出口分组受限被跳过", "skipped", skippedBlocked, "model", model)
+		}
 		return nil
 	}
 	var keyID int64

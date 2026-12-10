@@ -17,6 +17,8 @@ func main() {
 	}
 	defer repository.CloseDB()
 	service.StartAccountStatusMonitor()
+	// 定时复测各出口地区：机场出口会变，受限状态需要跟随。
+	service.StartRegionCheckLoop()
 	// 容器重启后恢复内置 mihomo：仅当已启用且配置文件存在（此前同步过订阅）。
 	if cfg := config.Get(); cfg.MihomoEnabled && cfg.SubscriptionURL != "" {
 		if err := service.EnsureMihomoRunning(); err != nil {

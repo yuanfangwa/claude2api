@@ -23,8 +23,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// mihomoNotePrefix 标记自动创建的出口分组来源；note = 前缀 + 节点名。
-const mihomoNotePrefix = "mihomo:"
+// MihomoNotePrefix 标记自动创建的出口分组来源；note = 前缀 + 节点名，是托管组的身份标识。
+const MihomoNotePrefix = "mihomo:"
+
+// IsManagedGroup 判断分组是否由机场托管同步创建。
+func IsManagedGroup(note string) bool {
+	return strings.HasPrefix(note, MihomoNotePrefix)
+}
 
 // subscriptionMaxBytes 限制订阅响应大小，防止异常源撑爆内存。
 const subscriptionMaxBytes = 5 << 20
@@ -61,17 +66,18 @@ type mihomoHealthCheck struct {
 }
 
 type mihomoProvider struct {
-	Type        string            `yaml:"type"`
-	URL         string            `yaml:"url"`
-	Interval    int               `yaml:"interval"`
-	Path        string            `yaml:"path"`
-	HealthCheck mihomoHealthCheck `yaml:"health-check"`
+	Type        string              `yaml:"type"`
+	URL         string              `yaml:"url"`
+	Interval    int                 `yaml:"interval"`
+	Path        string              `yaml:"path"`
+	Header      map[string][]string `yaml:"header"`
+	HealthCheck mihomoHealthCheck   `yaml:"health-check"`
 }
 
 type mihomoListener struct {
-	Name  string `yaml:"name"`
-	Type  string `yaml:"type"`
-	Port  int    `yaml:"port"`
+	Name string `yaml:"name"`
+	Type string `yaml:"type"`
+	Port int    `yaml:"port"`
 	// Listen 是 mihomo listener 的监听地址字段（实测 bind-address 不生效）。
 	Listen string `yaml:"listen"`
 	Proxy  string `yaml:"proxy"`
@@ -97,6 +103,8 @@ func GenerateMihomoConfig(nodeNames []string, portStart int, subscriptionURL str
 				URL:      subscriptionURL,
 				Interval: 86400,
 				Path:     "./providers/airport.yaml",
+				// 拉订阅的 UA 与后端一致：机场按 UA 下发格式，默认 UA 可能被 403。
+				Header: map[string][]string{"User-Agent": {subscriptionUserAgent}},
 				HealthCheck: mihomoHealthCheck{
 					Enable:   true,
 					URL:      "https://www.gstatic.com/generate_204",
@@ -128,57 +136,89 @@ type MihomoSyncStats struct {
 	Created  int `json:"created"`
 	Updated  int `json:"updated"`
 	Disabled int `json:"disabled"`
+	Blocked  int `json:"blocked"`
 }
 
-// SyncMihomoGroups 把节点列表同步为出口分组（幂等）：
-// 节点新建组、已有组更新地址、消失节点的组禁用（保留账号绑定待人工处理）。
-func SyncMihomoGroups(nodeNames []string, portStart int) (MihomoSyncStats, error) {
+// SyncMihomoGroups 把订阅节点同步为出口分组（幂等）。节点的端口分配与名称初筛结果
+// 由 PlanMihomoNodes 给出。同步只维护受限状态，不动用户的启用开关：
+//   - 新节点建组；名称命中禁用地区且尚未实测的，建组即标记受限（可见，等实测纠正）；
+//   - 节点消失的组标记受限（不删除，账号绑定保留），节点回归时自动解除；
+//   - 实测得出的受限只能由实测解除，同步不触碰。
+func SyncMihomoGroups(nodes []MihomoNode) (MihomoSyncStats, error) {
 	stats := MihomoSyncStats{}
-	// 以 note 精确匹配自动组的节点身份。
 	byNode := map[string]repository.ProxyGroup{}
 	for _, g := range repository.ListProxyGroups() {
-		if strings.HasPrefix(g.Note, mihomoNotePrefix) {
-			byNode[strings.TrimPrefix(g.Note, mihomoNotePrefix)] = g
+		if IsManagedGroup(g.Note) {
+			byNode[strings.TrimPrefix(g.Note, MihomoNotePrefix)] = g
 		}
 	}
 	live := map[string]bool{}
-	for i, nodeName := range nodeNames {
-		nodeURL := "socks5://127.0.0.1:" + strconv.Itoa(portStart+i)
-		live[nodeName] = true
-		if g, ok := byNode[nodeName]; ok {
-			if g.ProxyURL != nodeURL || !g.Enabled {
-				if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) {
-					x.ProxyURL = nodeURL
-					x.Enabled = true
-				}) {
-					return stats, fmt.Errorf("更新分组 %s 失败", g.Name)
-				}
-				stats.Updated++
+	for _, node := range nodes {
+		live[node.Name] = true
+		nodeURL := "socks5://127.0.0.1:" + strconv.Itoa(node.Port)
+		existing, ok := byNode[node.Name]
+		if !ok {
+			created := repository.ProxyGroup{
+				Name:          uniqueProxyGroupName(node.Name),
+				ProxyURL:      nodeURL,
+				Enabled:       true,
+				Note:          MihomoNotePrefix + node.Name,
+				BlockedReason: nameBlockReason(node.Blocked, ""),
+			}
+			if err := repository.UpsertProxyGroup(&created); err != nil {
+				return stats, fmt.Errorf("新建分组 %s 失败: %w", node.Name, err)
+			}
+			if created.BlockedReason != "" {
+				stats.Blocked++
+			} else {
+				stats.Created++
 			}
 			continue
 		}
-		g := repository.ProxyGroup{
-			Name:     uniqueProxyGroupName(nodeName),
-			ProxyURL: nodeURL,
-			Enabled:  true,
-			Note:     mihomoNotePrefix + nodeName,
-		}
-		if err := repository.UpsertProxyGroup(&g); err != nil {
-			return stats, fmt.Errorf("新建分组 %s 失败: %w", nodeName, err)
-		}
-		stats.Created++
-	}
-	// 节点消失：禁用而非删除，账号绑定保留待人工处理。
-	for nodeName, g := range byNode {
-		if live[nodeName] || !g.Enabled {
+		reason := syncReason(existing, node.Blocked)
+		if existing.ProxyURL == nodeURL && existing.BlockedReason == reason {
 			continue
 		}
-		if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) { x.Enabled = false }) {
-			return stats, fmt.Errorf("禁用分组 %s 失败", g.Name)
+		if !repository.UpdateProxyGroup(existing.ID, func(x *repository.ProxyGroup) {
+			x.ProxyURL = nodeURL
+			x.BlockedReason = reason
+		}) {
+			return stats, fmt.Errorf("更新分组 %s 失败", existing.Name)
+		}
+		if existing.BlockedReason == "" && reason != "" {
+			stats.Blocked++
+		} else {
+			stats.Updated++
+		}
+	}
+	// 节点消失：标记受限而非删除，账号绑定保留；节点回归时上面的分支会自动解除。
+	for nodeName, g := range byNode {
+		if live[nodeName] || g.BlockedReason == nodeVanishedReason {
+			continue
+		}
+		if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) { x.BlockedReason = nodeVanishedReason }) {
+			return stats, fmt.Errorf("标记分组 %s 受限失败", g.Name)
 		}
 		stats.Disabled++
 	}
 	return stats, nil
+}
+
+// syncReason 计算节点仍在订阅中时托管组应处的受限状态。
+// 实测受限只能由实测解除，同步原样保留；其余情况按节点名初筛（已实测的以实测为准）。
+func syncReason(g repository.ProxyGroup, nameHit string) string {
+	if strings.HasPrefix(g.BlockedReason, regionBlockedPrefix) {
+		return g.BlockedReason
+	}
+	return nameBlockReason(nameHit, g.Region)
+}
+
+// nameBlockReason 是节点名初筛：仅在尚未实测出口时生效，已实测的以实测结论为准。
+func nameBlockReason(nameHit, verifiedRegion string) string {
+	if nameHit == "" || verifiedRegion != "" {
+		return ""
+	}
+	return nameBlockedPrefix + nameHit
 }
 
 // uniqueProxyGroupName 为组名补后缀避免与现有组冲突。

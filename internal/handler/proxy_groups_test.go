@@ -38,6 +38,7 @@ func setupGroupTest(t *testing.T) *gin.Engine {
 	r.POST("/api/proxy-groups/update", AdminUpdateProxyGroup)
 	r.POST("/api/proxy-groups/delete", AdminDeleteProxyGroup)
 	r.POST("/api/proxy-groups/distribute", AdminDistributeProxyGroups)
+	r.POST("/api/proxy-groups/check-region", AdminCheckProxyGroupRegions)
 	r.POST("/api/accounts/update", AdminUpdateAccountProxy)
 	return r
 }
@@ -100,7 +101,7 @@ func TestUpdateGroupMaskedURLNoOp(t *testing.T) {
 	}
 	var list struct {
 		Groups []struct {
-			ID            int64  `json:"id"`
+			ID             int64  `json:"id"`
 			ProxyURLMasked string `json:"proxy_url_masked"`
 		} `json:"groups"`
 	}
@@ -299,5 +300,174 @@ func TestBindImportedAccountsValidation(t *testing.T) {
 	bindImportedAccounts([]string{"imp@x.com", "ghost@x.com"}, g.ID)
 	if acct := repository.AccountByEmail("imp@x.com"); acct.ProxyGroupID != g.ID {
 		t.Fatalf("批次绑定未生效: %+v", acct)
+	}
+}
+
+func TestBlockedGroupExcludedFromDistributeAndBinding(t *testing.T) {
+	r := setupGroupTest(t)
+
+	ok := &repository.ProxyGroup{Name: "正常组", ProxyURL: "socks5://10.0.0.1:1080", Enabled: true}
+	blocked := &repository.ProxyGroup{
+		Name: "受限组", ProxyURL: "socks5://10.0.0.2:1080", Enabled: true,
+		BlockedReason: service.RegionRestriction("HK", nil),
+	}
+	for _, g := range []*repository.ProxyGroup{ok, blocked} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, email := range []string{"a@x.com", "b@x.com", "c@x.com"} {
+		if err := repository.UpsertAccount(&repository.Account{Email: email, Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 均分只落到未受限的组。
+	code, body := postJSON(t, r, "/api/proxy-groups/distribute", map[string]any{"max_per_group": 5})
+	if code != http.StatusOK {
+		t.Fatalf("均分应 200: %d %s", code, body)
+	}
+	var res struct {
+		Groups []struct {
+			Name     string `json:"name"`
+			Assigned int    `json:"assigned"`
+		} `json:"groups"`
+		Unassigned []string `json:"unassigned"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Groups) != 1 || res.Groups[0].Name != "正常组" || res.Groups[0].Assigned != 3 || len(res.Unassigned) != 0 {
+		t.Fatalf("受限组不应参与均分: %+v", res)
+	}
+	for _, email := range []string{"a@x.com", "b@x.com", "c@x.com"} {
+		if acct := repository.AccountByEmail(email); acct.ProxyGroupID != ok.ID {
+			t.Fatalf("账号 %s 应分到正常组: %d", email, acct.ProxyGroupID)
+		}
+	}
+
+	// 不允许把账号改到受限组；导入默认分组同理。
+	if code, _ := postJSON(t, r, "/api/accounts/update", map[string]any{"email": "a@x.com", "proxy_group_id": blocked.ID}); code != http.StatusBadRequest {
+		t.Fatalf("改组到受限组应 400: %d", code)
+	}
+	if err := validateImportGroup(blocked.ID); err == nil {
+		t.Fatal("受限组不应可作为导入默认分组")
+	}
+	if acct := repository.AccountByEmail("a@x.com"); acct.ProxyGroupID != ok.ID {
+		t.Fatalf("被拒绝的改组不应落库: %+v", acct)
+	}
+}
+
+func TestGroupListViewExposesRegion(t *testing.T) {
+	r := setupGroupTest(t)
+
+	taiwan := &repository.ProxyGroup{Name: "台湾组", ProxyURL: "socks5://10.0.0.6:1080", Enabled: true}
+	blocked := &repository.ProxyGroup{
+		Name: "受限组", ProxyURL: "socks5://user:secret-pw@10.0.0.2:1080", Enabled: true,
+		Region: "HK", BlockedReason: service.RegionRestriction("HK", nil),
+	}
+	for _, g := range []*repository.ProxyGroup{taiwan, blocked} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repository.UpdateProxyGroup(taiwan.ID, func(x *repository.ProxyGroup) { x.Region = "TW" })
+
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy-groups", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if bytes.Contains(rec.Body.Bytes(), []byte("secret-pw")) {
+		t.Fatalf("列表泄漏了代理凭证: %s", rec.Body.Bytes())
+	}
+	var list struct {
+		Groups []struct {
+			Name        string `json:"name"`
+			Region      string `json:"region"`
+			RegionLabel string `json:"region_label"`
+			Blocked     bool   `json:"blocked"`
+			BlockedWhy  string `json:"blocked_reason"`
+			Managed     bool   `json:"mihomo"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Groups) != 2 {
+		t.Fatalf("应有两个组: %s", rec.Body.Bytes())
+	}
+	if g := list.Groups[0]; g.Region != "TW" || g.RegionLabel != "台湾" || g.Blocked || g.BlockedWhy != "" || g.Managed {
+		t.Fatalf("台湾组视图异常: %+v", g)
+	}
+	if g := list.Groups[1]; g.Region != "HK" || g.RegionLabel != "香港" || !g.Blocked || g.BlockedWhy == "" {
+		t.Fatalf("受限组视图异常: %+v", g)
+	}
+}
+
+func TestManagedGroupEditKeepsIdentityAndBlock(t *testing.T) {
+	r := setupGroupTest(t)
+
+	g := &repository.ProxyGroup{
+		Name: "托管组", ProxyURL: "socks5://127.0.0.1:40001", Enabled: true,
+		Note: service.MihomoNotePrefix + "日本 01", BlockedReason: service.RegionRestriction("HK", nil),
+	}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+
+	// 编辑提交改名并清空备注：托管身份与受限状态都必须保留（否则组脱离托管或静默解除受限）。
+	code, body := postJSON(t, r, "/api/proxy-groups/update", map[string]any{
+		"id": g.ID, "name": "托管组改名", "proxy_url": "", "note": "", "enabled": true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("编辑应 200: %d %s", code, body)
+	}
+	got, _ := repository.ProxyGroupByID(g.ID)
+	if got.Name != "托管组改名" {
+		t.Fatalf("名称未更新: %+v", got)
+	}
+	if got.Note != service.MihomoNotePrefix+"日本 01" {
+		t.Fatalf("托管组身份标识被编辑改写: %+v", got)
+	}
+	if got.BlockedReason == "" || got.ProxyURL != "socks5://127.0.0.1:40001" {
+		t.Fatalf("编辑不应清除受限状态或地址: %+v", got)
+	}
+}
+
+func TestCheckRegionEndpoint(t *testing.T) {
+	r := setupGroupTest(t)
+
+	// 无分组：空结果。
+	code, body := postJSON(t, r, "/api/proxy-groups/check-region", map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("检测应 200: %d %s", code, body)
+	}
+	var res service.RegionCheckResult
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Detected != 0 || len(res.Groups) != 0 {
+		t.Fatalf("无分组应返回空结果: %+v", res)
+	}
+
+	// 出口不可达（本机已拒绝的端口）：计为失败，已有地区不变；节点已移除的组直接跳过。
+	unreachable := &repository.ProxyGroup{Name: "不可达组", ProxyURL: "socks5://127.0.0.1:1", Enabled: true, Region: "SG"}
+	vanished := &repository.ProxyGroup{
+		Name: "已移除组", ProxyURL: "socks5://127.0.0.1:2", Enabled: true,
+		BlockedReason: "节点已从订阅移除",
+	}
+	for _, g := range []*repository.ProxyGroup{unreachable, vanished} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body = postJSON(t, r, "/api/proxy-groups/check-region", map[string]any{})
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Detected != 0 || res.Failed != 1 || res.Skipped != 1 {
+		t.Fatalf("检测统计异常: %+v", res)
+	}
+	if got, _ := repository.ProxyGroupByID(unreachable.ID); got.Region != "SG" || got.BlockedReason != "" {
+		t.Fatalf("探测失败不应改写已有地区与状态: %+v", got)
 	}
 }
