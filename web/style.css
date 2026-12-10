@@ -2054,6 +2054,19 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   border-color: rgba(52, 116, 163, 0.4);
   background: rgba(52, 116, 163, 0.08);
 }
+.blocked-reason {
+  display: block;
+  max-width: 170px;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--err);
+  font-size: 11px;
+}
+.region-empty {
+  color: var(--muted);
+}
 
 @media (max-width: 720px) {
   .app {

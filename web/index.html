@@ -315,10 +315,18 @@
                 <input id="cfg-subscription_url" type="text" class="inp mono" placeholder="https://sub.example.com/link?token=xxxx" autocomplete="off" />
                 <span class="cfg-hint">留空或保持脱敏值 = 不修改；填入明文新地址才会更新。</span>
               </label>
+              <label class="field">
+                禁用地区
+                <input id="cfg-blocked_regions" type="text" class="inp" placeholder="如：中国大陆,CN,香港,HK,台湾,TW" autocomplete="off" />
+                <span class="cfg-hint">用于尚未实测的节点名初筛，以及在 Anthropic 官方支持名单内额外排除的地区。实测地区按国家码或中文名精确匹配（如 JP / 日本）；节点名按子串匹配，HK、TW 这类 2-3 位代码按整词匹配。修改后请重新同步订阅或检测出口地区。</span>
+                <span class="cfg-hint">出口是否受限以 Anthropic 官方支持名单为准，台湾在名单内。</span>
+              </label>
             </div>
             <p class="cfg-hint mihomo-warning hidden" id="mihomo-warning" role="alert"></p>
             <div class="mihomo-buttons">
               <button id="btn-mihomo-save" class="btn">保存订阅</button>
+              <button id="btn-blocked-regions-save" class="btn">保存地区</button>
+              <button id="btn-region-check" class="btn">检测出口地区</button>
               <button id="btn-mihomo-sync" class="btn btn-primary">同步订阅</button>
               <button id="btn-mihomo-stop" class="btn">停止</button>
             </div>
@@ -335,6 +343,7 @@
                   <th class="col-idx">#</th>
                   <th>名称</th>
                   <th>代理</th>
+                  <th>地区</th>
                   <th>账号数</th>
                   <th>状态</th>
                   <th>备注</th>
@@ -343,7 +352,7 @@
               </thead>
               <tbody id="proxy-groups-body">
                 <tr>
-                  <td colspan="7" class="empty">加载中…</td>
+                  <td colspan="8" class="empty">加载中…</td>
                 </tr>
               </tbody>
             </table>
@@ -800,10 +809,11 @@
               <input id="proxy-group-url" type="text" class="inp mono" placeholder="socks5://user:pass@host:port，支持 {sid} 占位符按账号派生会话" autocomplete="off" />
               <span class="cfg-hint hidden" id="proxy-group-url-hint">留空则保持原代理地址不变</span>
             </label>
-            <label class="field">
+            <label class="field" id="proxy-group-note-field">
               备注
               <input id="proxy-group-note" type="text" class="inp" placeholder="备注（可选）" />
             </label>
+            <p class="cfg-hint hidden" id="proxy-group-managed-note"></p>
             <label class="field field-inline">
               <input id="proxy-group-enabled" type="checkbox" checked />
               启用该分组

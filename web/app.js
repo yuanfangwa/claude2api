@@ -83,6 +83,7 @@ let pageSize = 10;
 const CONFIG_FIELDS = [
   "proxy",
   "subscription_url",
+  "blocked_regions",
   "retry_count",
   "max_chat_history_length",
   "chat_delete",
@@ -1201,10 +1202,13 @@ function accountGroupCell(a) {
 }
 
 // 组下拉统一填充：select 在 initAdmin 时已被 TomSelect 接管，需走其 options API。
+// 受限组不可选（后端也会拒绝绑定），仅展示供识别。
 function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组）", withDisabledSuffix = false } = {}) {
   const options = [{ value: "0", text: globalLabel }];
   for (const g of PROXY_GROUPS) {
-    options.push({ value: String(g.id), text: withDisabledSuffix && !g.enabled ? `${g.name}（已停用）` : g.name });
+    let text = withDisabledSuffix && !g.enabled ? `${g.name}（已停用）` : g.name;
+    if (g.blocked) text += "（受限）";
+    options.push({ value: String(g.id), text, disabled: !!g.blocked });
   }
   const target = String(value);
   const hasTarget = options.some((o) => o.value === target);
@@ -1214,7 +1218,7 @@ function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组�
     ts.addOptions(options);
     ts.setValue(hasTarget ? target : "0", true);
   } else {
-    select.innerHTML = options.map((o) => `<option value="${o.value}">${esc(o.text)}</option>`).join("");
+    select.innerHTML = options.map((o) => `<option value="${o.value}"${o.disabled ? " disabled" : ""}>${esc(o.text)}</option>`).join("");
     select.value = hasTarget ? target : "0";
   }
 }
@@ -1228,7 +1232,7 @@ async function refreshProxiesPage() {
 function renderProxyGroups() {
   const body = $("#proxy-groups-body");
   if (!PROXY_GROUPS.length) {
-    body.innerHTML = `<tr><td colspan="7" class="empty">暂无分组</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="empty">暂无分组</td></tr>`;
     return;
   }
   body.innerHTML = PROXY_GROUPS
@@ -1238,9 +1242,9 @@ function renderProxyGroups() {
       <td>${i + 1}</td>
       <td>${esc(g.name)}${g.mihomo ? ' <span class="badge mihomo">托管</span>' : ""}</td>
       <td>${groupAliveDot(g)}<span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
-      <td>${g.account_count}</td>
-      <td><span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span></td>
-      <td>${esc(g.note || "—")}</td>
+      <td>${groupRegionCell(g)}</td>
+      <td>${groupStatusCell(g)}</td>
+      <td>${esc(groupNoteText(g))}</td>
       <td>
         <button class="btn-sm act-group-edit">编辑</button>
         <button class="btn-sm btn-danger act-group-del">删除</button>
@@ -1250,11 +1254,32 @@ function renderProxyGroups() {
     .join("");
 }
 
-// enabled 组才有端口拨号探测结果（后端语义）；disabled 组不显示指示点。
+// enabled 组才有端口拨号探测结果（后端语义）；disabled/受限组不显示指示点。
 function groupAliveDot(g) {
-  if (!g.enabled) return "";
+  if (!g.enabled || g.blocked) return "";
   const ok = !!g.alive;
   return `<span class="alive-dot ${ok ? "on" : "off"}" title="${ok ? "端口存活" : "端口不可达"}"></span>`;
+}
+
+function groupRegionCell(g) {
+  if (!g.region) return '<span class="region-empty" title="尚未检测">—</span>';
+  const label = g.region_label ? `${g.region} ${g.region_label}` : g.region;
+  return `<span class="badge${g.blocked ? " error" : ""}" title="${esc(g.blocked_reason || "")}">${esc(label)}</span>`;
+}
+
+function groupStatusCell(g) {
+  if (g.blocked) {
+    const reason = g.blocked_reason || "";
+    return `<span class="badge error" title="${esc(reason)}">受限</span>${reason ? `<span class="blocked-reason" title="${esc(reason)}">${esc(reason)}</span>` : ""}`;
+  }
+  return `<span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span>`;
+}
+
+function groupNoteText(g) {
+  const note = g.note || "";
+  // 托管组 note 以 "mihomo:" 前缀标记身份，界面只展示节点名。
+  if (g.mihomo && note.startsWith("mihomo:")) return note.slice(7) || "—";
+  return note || "—";
 }
 
 let MIHOMO = null;
@@ -1300,6 +1325,21 @@ async function saveMihomoSubscription() {
   }
 }
 
+function refreshProxyGroupsView() {
+  loadProxyGroups().then(renderProxyGroups);
+}
+
+let regionRefreshTimers = [];
+
+// mihomo 拉起后后端会在约 5 秒后自动实测一轮地区，稍后两次刷新让结果出现在列表里。
+function scheduleRegionRefresh() {
+  for (const t of regionRefreshTimers) clearTimeout(t);
+  regionRefreshTimers = [
+    setTimeout(refreshProxyGroupsView, 6000),
+    setTimeout(refreshProxyGroupsView, 15000),
+  ];
+}
+
 async function syncMihomo() {
   const btn = $("#btn-mihomo-sync");
   btn.disabled = true;
@@ -1308,10 +1348,9 @@ async function syncMihomo() {
   try {
     const data = await api("/api/mihomo/sync", "POST", {});
     const stats = data.stats || {};
-    showMsg(
-      `同步完成：共 ${data.nodes} 个节点，新增 ${stats.created ?? 0}，更新 ${stats.updated ?? 0}，禁用 ${stats.disabled ?? 0}`,
-      "ok",
-    );
+    let msg = `同步完成：共 ${data.nodes} 个节点，新增 ${stats.created ?? 0}，更新 ${stats.updated ?? 0}，禁用 ${stats.disabled ?? 0}`;
+    if (stats.blocked > 0) msg += `，受限 ${stats.blocked}`;
+    showMsg(msg, "ok");
     if (data.warning) {
       const warn = $("#mihomo-warning");
       warn.textContent = `分组已同步但 mihomo 启动失败：${data.warning}`;
@@ -1319,11 +1358,50 @@ async function syncMihomo() {
     }
     await Promise.all([loadMihomoStatus(), loadProxyGroups(), loadConfig()]);
     renderProxyGroups();
+    if (data.started) {
+      scheduleRegionRefresh();
+      setTimeout(() => showMsg("出口地区检测将在数秒后自动完成", "ok"), 3300);
+    }
   } catch (e) {
     showMsg("同步订阅失败: " + e.message, "err");
   } finally {
     btn.disabled = false;
     btn.textContent = "同步订阅";
+  }
+}
+
+async function checkRegion() {
+  const btn = $("#btn-region-check");
+  btn.disabled = true;
+  btn.textContent = "检测中…";
+  try {
+    // 每组最长 8 秒、5 并发，整轮可能持续数十秒。
+    const data = await api("/api/proxy-groups/check-region", "POST", {});
+    let msg = `检测完成：识别 ${data.detected} 个出口，受限 ${data.blocked}，失败 ${data.failed}`;
+    if (data.skipped > 0) msg += `，跳过 ${data.skipped}`;
+    showMsg(msg, "ok");
+    await refreshProxyGroupsView();
+  } catch (e) {
+    // 409（已有检测在跑）等场景直接展示后端错误。
+    showMsg(e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "检测出口地区";
+  }
+}
+
+async function saveBlockedRegions() {
+  const btn = $("#btn-blocked-regions-save");
+  btn.disabled = true;
+  try {
+    // 只提交禁用地区字段（config 为按 key 的 patch）。
+    await api("/api/config", "POST", { blocked_regions: $("#cfg-blocked_regions").value.trim() });
+    showMsg("禁用地区已保存", "ok");
+    await loadConfig();
+  } catch (e) {
+    showMsg("保存禁用地区失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1351,6 +1429,17 @@ function openProxyGroupModal(g) {
   $("#proxy-group-note").value = g ? g.note : "";
   $("#proxy-group-enabled").checked = g ? !!g.enabled : true;
   $("#proxy-group-url-hint").classList.toggle("hidden", !g);
+  // 托管组的备注（节点名）由同步订阅维护，后端也拒绝改写，界面只读展示。
+  const managed = !!(g && g.mihomo);
+  $("#proxy-group-note-field").classList.toggle("hidden", managed);
+  const managedNote = $("#proxy-group-managed-note");
+  if (managed) {
+    managedNote.textContent = `托管节点：${groupNoteText(g)}（由同步订阅维护）`;
+    managedNote.classList.remove("hidden");
+  } else {
+    managedNote.textContent = "";
+    managedNote.classList.add("hidden");
+  }
   $("#btn-proxy-group-save").textContent = g ? "保存" : "创建分组";
   $("#proxy-group-mask").classList.remove("hidden");
   $("#proxy-group-name").focus();
@@ -1839,6 +1928,8 @@ $("#btn-group-distribute").addEventListener("click", openDistribute);
 $("#btn-mihomo-save").addEventListener("click", saveMihomoSubscription);
 $("#btn-mihomo-sync").addEventListener("click", syncMihomo);
 $("#btn-mihomo-stop").addEventListener("click", stopMihomo);
+$("#btn-blocked-regions-save").addEventListener("click", saveBlockedRegions);
+$("#btn-region-check").addEventListener("click", checkRegion);
 $("#proxy-groups-body").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-id]");
   if (!tr) return;
