@@ -1422,7 +1422,7 @@ async function checkRegion() {
   btn.disabled = true;
   btn.textContent = "检测中…";
   try {
-    // 单次探测最长 10 秒、5 并发，首轮失败的出口当轮重试一次：整轮可能持续三四十秒，期间不要重复提交。
+    // 单次探测最长 10 秒、5 并发，失败的出口当轮最多测 3 次：整轮可能持续一分钟上下，期间不要重复提交。
     const data = await api("/api/proxy-groups/check-region", "POST", {});
     let msg = `检测完成：识别 ${data.detected} 个出口，受限 ${data.blocked}，失败 ${data.failed}`;
     if (data.skipped > 0) msg += `，跳过 ${data.skipped}`;

@@ -20,11 +20,15 @@ const (
 )
 
 const (
-	// regionProbeTimeout 单次出口实测的超时。机场节点首连偏慢（实测 1.5–4.5 秒），
-	// 启动期带宽紧张时更久；超时的出口当轮还会重试一次。
+	// regionProbeTimeout 单次出口实测的超时。机场节点首连偏慢（实测 1.5–4.8 秒），
+	// 拥塞时更久；失败的出口当轮还会再试。
 	regionProbeTimeout = 10 * time.Second
 	// regionProbeWorkers 并发实测的出口数上限。
 	regionProbeWorkers = 5
+	// regionProbeAttempts 是同一轮检测里每个出口的最多次数。机场节点晚高峰单次连接的
+	// 失败率很高且按次随机（8789 实测：同一时刻 curl 与程序对同一批节点的成败各异，
+	// 连续两次都失败的组从 1/9 升到 5/9），失败大多 5 秒内就返回，多给几次机会代价很小。
+	regionProbeAttempts = 3
 	// regionCheckSettleDelay 同步订阅后等 mihomo 加载节点再实测。
 	regionCheckSettleDelay = 5 * time.Second
 	// regionCatchUpRounds / regionCatchUpDelay 是后台检测仍有失败出口时的补测轮数与间隔：
@@ -206,8 +210,8 @@ type RegionCheckResult struct {
 }
 
 // CheckGroupRegions 经每个分组的代理实测出口国家码并套用限制规则。同一时刻只跑一轮，
-// 已有检测在进行时返回 ok=false。首轮探测失败的出口当轮重试一次；仍失败的组保持
-// 原有地区与受限状态不变。
+// 已有检测在进行时返回 ok=false。首轮探测失败的出口当轮再试到 regionProbeAttempts 次；
+// 仍失败的组保持原有地区与受限状态不变。
 func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 	if !regionCheckMu.TryLock() {
 		return RegionCheckResult{}, false
@@ -237,34 +241,46 @@ func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 	return result, true
 }
 
-// retryFailedProbes 把首轮探测失败的出口再测一次并写回结果。机场节点冷启动、启动期
-// 带宽紧张都会让首次连接超时，此时链路已预热，重试大多能过。
-func retryFailedProbes(groups []repository.ProxyGroup, first []RegionInfo, keywords []string) []RegionInfo {
+// retryFailedProbes 对探测失败的出口逐遍重试并写回结果，直到全部成功或达到
+// regionProbeAttempts 次。机场节点的连接失败按次随机发生，重试几次大多能过。
+func retryFailedProbes(groups []repository.ProxyGroup, infos []RegionInfo, keywords []string) []RegionInfo {
+	for range regionProbeAttempts - 1 {
+		failed := failedProbeIndexes(infos)
+		if len(failed) == 0 {
+			return infos
+		}
+		retry := make([]repository.ProxyGroup, len(failed))
+		for i, idx := range failed {
+			retry[i] = groups[idx]
+		}
+		for i, info := range probeGroups(retry, keywords) {
+			infos[failed[i]] = info
+		}
+	}
+	return infos
+}
+
+// probeFailed 判断一组的探测是否失败；节点已移除而跳过的不算失败。
+func probeFailed(info RegionInfo) bool {
+	return info.Error != "" && info.Reason != nodeVanishedReason
+}
+
+func failedProbeIndexes(infos []RegionInfo) []int {
 	var failed []int
-	for i, info := range first {
-		if info.Error != "" && info.Reason != nodeVanishedReason {
+	for i, info := range infos {
+		if probeFailed(info) {
 			failed = append(failed, i)
 		}
 	}
-	if len(failed) == 0 {
-		return first
-	}
-	retry := make([]repository.ProxyGroup, len(failed))
-	for i, idx := range failed {
-		retry[i] = groups[idx]
-	}
-	for i, info := range probeGroups(retry, keywords) {
-		first[failed[i]] = info
-	}
-	return first
+	return failed
 }
 
 // failedGroupNames 返回探测失败组的名单（最多点名 regionFailedNameLimit 个），
 // 供日志定位问题出口。只含组名，不含代理地址。
 func failedGroupNames(infos []RegionInfo) string {
-	names := make([]string, 0, len(infos))
+	var names []string
 	for _, info := range infos {
-		if info.Error != "" && info.Reason != nodeVanishedReason {
+		if probeFailed(info) {
 			names = append(names, info.Name)
 		}
 	}

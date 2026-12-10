@@ -356,9 +356,9 @@ func TestCheckGroupRegions(t *testing.T) {
 	if res.Detected != 5 || res.Blocked != 1 || res.Failed != 1 || res.Skipped != 1 {
 		t.Fatalf("检测统计异常: %+v", res)
 	}
-	// 首轮 6 次（跳过已移除节点）+ 首轮失败的 2 个各重试 1 次。
-	if n := atomic.LoadInt32(&calls); n != 8 {
-		t.Fatalf("首轮失败的出口应各重试一次: %d", n)
+	// 首轮 6 次（跳过已移除节点）+ 第二遍重试丁、庚 2 次 + 第三遍只剩庚 1 次。
+	if n := atomic.LoadInt32(&calls); n != 9 {
+		t.Fatalf("首轮失败的出口应继续重试到上限: %d", n)
 	}
 	check := func(id int64, region, reason string) {
 		t.Helper()
@@ -383,7 +383,7 @@ func TestCheckGroupRegions(t *testing.T) {
 	}
 }
 
-// TestRegionCheckCatchUp 覆盖后台检测的补测：首轮两次都失败的出口，隔一会儿再测能补上；
+// TestRegionCheckCatchUp 覆盖后台检测的补测：一轮之内测满仍失败的出口，隔一会儿再测能补上；
 // 一直失败时补测轮数用完即止。
 func TestRegionCheckCatchUp(t *testing.T) {
 	setupSyncTest(t)
@@ -391,7 +391,7 @@ func TestRegionCheckCatchUp(t *testing.T) {
 	t.Cleanup(func() { fetchExitRegion = origFetch })
 	var calls int32
 	fetchExitRegion = func(string) (string, error) {
-		if atomic.AddInt32(&calls, 1) <= 2 {
+		if atomic.AddInt32(&calls, 1) <= regionProbeAttempts {
 			return "", errors.New("出口超时")
 		}
 		return "JP", nil
@@ -401,18 +401,18 @@ func TestRegionCheckCatchUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 首轮（含重试）两次都失败 → 补测一轮成功。
+	// 首轮测满 3 次都失败 → 补测一轮首次即成功。
 	if res := runRegionChecks(2, 0); res.Detected != 1 || res.Failed != 0 {
 		t.Fatalf("补测应补上首轮失败的出口: %+v", res)
 	}
-	if n := atomic.LoadInt32(&calls); n != 3 {
-		t.Fatalf("应为首轮 2 次加补测 1 次: %d", n)
+	if n := atomic.LoadInt32(&calls); n != regionProbeAttempts+1 {
+		t.Fatalf("应为首轮 %d 次加补测 1 次: %d", regionProbeAttempts, n)
 	}
 	if got, _ := repository.ProxyGroupByID(g.ID); got.Region != "JP" {
 		t.Fatalf("补测结果应写入分组: %+v", got)
 	}
 
-	// 一直失败：每轮 2 次 × (1 + 2 轮补测)，之后停止，不会无限重试。
+	// 一直失败：每轮 3 次 × (1 + 2 轮补测)，之后停止，不会无限重试。
 	atomic.StoreInt32(&calls, 0)
 	fetchExitRegion = func(string) (string, error) {
 		atomic.AddInt32(&calls, 1)
@@ -421,7 +421,7 @@ func TestRegionCheckCatchUp(t *testing.T) {
 	if res := runRegionChecks(2, 0); res.Failed != 1 {
 		t.Fatalf("一直失败应计为失败: %+v", res)
 	}
-	if n := atomic.LoadInt32(&calls); n != 6 {
+	if n := atomic.LoadInt32(&calls); n != regionProbeAttempts*3 {
 		t.Fatalf("补测轮数用完即止: %d", n)
 	}
 }
