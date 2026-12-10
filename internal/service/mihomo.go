@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,15 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"claude2api/internal/config"
 	"claude2api/internal/repository"
 
 	"gopkg.in/yaml.v3"
@@ -42,7 +36,8 @@ type ClashNode struct {
 	Def  map[string]any
 }
 
-// ParseClashSubscription 解析 clash 格式订阅，提取节点列表（保序）。
+// ParseClashSubscription 解析 clash 格式订阅，提取节点列表（保序）。订阅里混入的机场公告
+// 条目（"剩余流量""套餐到期"等）原样保留、不做识别，由使用者自行停用或删除对应分组。
 func ParseClashSubscription(data []byte) ([]ClashNode, error) {
 	var sub struct {
 		Proxies []map[string]any `yaml:"proxies"`
@@ -51,13 +46,18 @@ func ParseClashSubscription(data []byte) ([]ClashNode, error) {
 		return nil, fmt.Errorf("订阅不是有效的 clash 格式: %w", err)
 	}
 	nodes := make([]ClashNode, 0, len(sub.Proxies))
+	taken := map[string]bool{}
 	for _, def := range sub.Proxies {
 		name, _ := def["name"].(string)
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
-		// listener 以名称引用节点，配置内的名称统一用去空白后的值。
+		// 节点名是 listener 引用节点的键，也是托管组的身份标识：配置内的名称统一用
+		// 去空白后的值；重名则加后缀区分——mihomo 遇到重名节点会拒绝启动，一个重名
+		// 就让全部出口一起失效。
+		name = uniqueName(name, func(candidate string) bool { return taken[candidate] })
+		taken[name] = true
 		def["name"] = name
 		nodes = append(nodes, ClashNode{Name: name, Def: def})
 	}
@@ -207,12 +207,16 @@ func uniqueProxyGroupName(base string) string {
 	for _, g := range repository.ListProxyGroups() {
 		taken[g.Name] = true
 	}
-	if !taken[base] {
+	return uniqueName(base, func(candidate string) bool { return taken[candidate] })
+}
+
+// uniqueName 返回 base 本身；base 已被占用时依次尝试 "base (2)"、"base (3)"…。
+func uniqueName(base string, taken func(string) bool) string {
+	if !taken(base) {
 		return base
 	}
 	for n := 2; ; n++ {
-		candidate := base + " (" + strconv.Itoa(n) + ")"
-		if !taken[candidate] {
+		if candidate := base + " (" + strconv.Itoa(n) + ")"; !taken(candidate) {
 			return candidate
 		}
 	}
@@ -223,16 +227,17 @@ func uniqueProxyGroupName(base string) string {
 const subscriptionUserAgent = "clash.meta/v1.19.2"
 
 // FetchSubscription 直连拉取订阅内容（不走业务代理，10s 超时）。
+// 订阅链接带 token：所有错误信息都不得回显地址。
 func FetchSubscription(subscriptionURL string) ([]byte, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, subscriptionURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("订阅地址无效: %w", err)
+		return nil, errors.New("订阅地址无效")
 	}
 	req.Header.Set("User-Agent", subscriptionUserAgent)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("拉取订阅失败: %w", err)
+		return nil, fmt.Errorf("拉取订阅失败: %w", hideRequestURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -244,36 +249,18 @@ func FetchSubscription(subscriptionURL string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, subscriptionMaxBytes))
 	if err != nil {
-		return nil, fmt.Errorf("读取订阅失败: %w", err)
+		return nil, fmt.Errorf("读取订阅失败: %w", hideRequestURL(err))
 	}
 	return data, nil
 }
 
-// MihomoConfigPath 返回生成的 mihomo 配置文件路径。
-func MihomoConfigPath() string {
-	return filepath.Join(config.DataDir(), "mihomo", "config.yaml")
-}
-
-// MihomoConfigExists 判断此前是否同步过订阅（已生成 mihomo 配置）。
-func MihomoConfigExists() bool {
-	_, err := os.Stat(MihomoConfigPath())
-	return err == nil
-}
-
-// WriteMihomoConfig 生成并落盘 mihomo 配置文件（含节点凭证，仅属主可读）。
-func WriteMihomoConfig(nodes []MihomoNode) error {
-	dir := filepath.Dir(MihomoConfigPath())
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("创建 mihomo 目录失败: %w", err)
+// hideRequestURL 去掉网络错误里的请求地址，只保留原因部分（如连接被拒、超时）。
+func hideRequestURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
 	}
-	return os.WriteFile(MihomoConfigPath(), GenerateMihomoConfig(nodes), 0o600)
-}
-
-// RestartMihomo 重启内置 mihomo（配置变更后必须重启才能生效）。
-func RestartMihomo() error {
-	StopMihomo()
-	time.Sleep(200 * time.Millisecond) // 等端口释放
-	return EnsureMihomoRunning()
+	return err
 }
 
 // MaskSubscriptionURL 隐藏订阅链接中的鉴权参数（query/fragment），保留主体用于展示。
@@ -305,65 +292,4 @@ func ProbePort(addr string) bool {
 	}
 	_ = conn.Close()
 	return true
-}
-
-var (
-	mihomoMu     sync.Mutex
-	mihomoCmd    *exec.Cmd
-	mihomoCancel context.CancelFunc
-)
-
-// MihomoRunning 报告内置 mihomo 子进程是否存活。
-func MihomoRunning() bool {
-	mihomoMu.Lock()
-	defer mihomoMu.Unlock()
-	return mihomoCmd != nil && mihomoCmd.ProcessState == nil
-}
-
-// EnsureMihomoRunning 启动内置 mihomo（已运行则跳过）。
-func EnsureMihomoRunning() error {
-	mihomoMu.Lock()
-	defer mihomoMu.Unlock()
-	if mihomoCmd != nil && mihomoCmd.ProcessState == nil {
-		return nil
-	}
-	if _, err := os.Stat(MihomoConfigPath()); err != nil {
-		return errors.New("mihomo 配置不存在，请先同步订阅")
-	}
-	bin, err := exec.LookPath("mihomo")
-	if err != nil {
-		return errors.New("容器内未找到 mihomo 二进制")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, bin, "-f", MihomoConfigPath(), "-d", filepath.Join(config.DataDir(), "mihomo"))
-	logFile, err := os.OpenFile(filepath.Join(config.DataDir(), "mihomo", "mihomo.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err == nil {
-		cmd.Stdout = logFile
-		cmd.Stderr = logFile
-	}
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return fmt.Errorf("启动 mihomo 失败: %w", err)
-	}
-	mihomoCmd = cmd
-	mihomoCancel = cancel
-	slog.Info("[mihomo] 已启动", "pid", cmd.Process.Pid)
-	// 回收子进程退出状态，避免僵尸。
-	go func() {
-		_ = cmd.Wait()
-		logFile.Close()
-		slog.Info("[mihomo] 进程退出")
-	}()
-	return nil
-}
-
-// StopMihomo 停止内置 mihomo 子进程。
-func StopMihomo() {
-	mihomoMu.Lock()
-	defer mihomoMu.Unlock()
-	if mihomoCancel != nil {
-		mihomoCancel()
-		mihomoCmd = nil
-		mihomoCancel = nil
-	}
 }

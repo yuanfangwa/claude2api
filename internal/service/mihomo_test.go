@@ -1,7 +1,10 @@
 package service
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +60,62 @@ func TestParseClashSubscription(t *testing.T) {
 		if _, err := ParseClashSubscription([]byte(data)); err == nil {
 			t.Errorf("%s 应报错", name)
 		}
+	}
+}
+
+// TestParseClashSubscriptionDedupesNames：mihomo 遇到重名节点会拒绝启动
+// （"proxy X is the duplicate name"），一个重名就让全部出口失效，所以节点名必须在订阅内唯一。
+func TestParseClashSubscriptionDedupesNames(t *testing.T) {
+	nodes, err := ParseClashSubscription([]byte(`proxies:
+  - {name: "香港 01", type: ss, server: a, port: 1}
+  - {name: "香港 01", type: ss, server: b, port: 1}
+  - {name: 日本 02, type: ss, server: c, port: 1}
+  - {name: "香港 01 (2)", type: ss, server: d, port: 1}
+`))
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	want := []string{"香港 01", "香港 01 (2)", "日本 02", "香港 01 (2) (2)"}
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, node.Name)
+		// 节点定义里的名称同步改写：listener 按名称引用节点。
+		if node.Def["name"] != node.Name {
+			t.Fatalf("节点定义名称未同步改写: %+v", node)
+		}
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("重名节点应加后缀区分: %v want %v", names, want)
+	}
+}
+
+func TestFetchSubscription(t *testing.T) {
+	var gotAgent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAgent = r.Header.Get("User-Agent")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	// 机场按 UA 下发 clash 配置，Go 默认 UA 会被直接 403。
+	_, err := FetchSubscription(srv.URL + "/link/secret-token?clash=1")
+	if gotAgent != subscriptionUserAgent {
+		t.Fatalf("应以 clash UA 拉取订阅: %q", gotAgent)
+	}
+	if err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("应报告订阅返回的状态码: %v", err)
+	}
+	// 订阅链接带 token：错误信息不得回显地址。
+	if strings.Contains(err.Error(), "secret-token") {
+		t.Fatalf("错误信息不应回显订阅地址: %v", err)
+	}
+
+	// 网络错误的底层信息带完整 URL，只保留原因部分。
+	if _, err = FetchSubscription("http://127.0.0.1:1/link/secret-token"); err == nil || strings.Contains(err.Error(), "secret-token") {
+		t.Fatalf("网络错误不应回显订阅地址: %v", err)
+	}
+	if _, err = FetchSubscription("not a url"); err == nil || strings.Contains(err.Error(), "not a url") {
+		t.Fatalf("无效地址应报错且不回显: %v", err)
 	}
 }
 
