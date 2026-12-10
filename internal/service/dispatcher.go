@@ -45,6 +45,11 @@ func invalidateCachedClient(email string) {
 	delete(apiClients, email)
 }
 
+// clientForAccount 按账号所在出口分组解析代理并取缓存客户端。
+func clientForAccount(acct *repository.Account) *accountClient {
+	return clientFor(acct, ResolveAccountProxy(acct.Email, acct.ProxyGroupID))
+}
+
 // pickAPIAccount 在密钥作用域内轮询可用账号。
 func pickAPIAccount(model string, apiKey *repository.APIKey) *repository.Account {
 	accounts := repository.LoadAccounts()
@@ -142,7 +147,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 		}
 		email := acct.Email
 		res.Account = email
-		lease := clientFor(acct, s.Proxy)
+		lease := clientForAccount(acct)
 		lease.Lock()
 		client := lease.ClaudeAI
 		if !lease.ready {

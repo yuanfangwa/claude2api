@@ -90,7 +90,7 @@ func RefreshAccount(email string) (*repository.Account, bool) {
 		return nil, false
 	}
 
-	client := NewClaudeAI(sessionKey, config.Get().Proxy, email)
+	client := NewClaudeAI(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
 	info, err := client.GetUserInfo()
 	if repository.AccountByEmail(account.Email) == nil {
 		return nil, false

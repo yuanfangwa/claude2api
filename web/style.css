@@ -488,8 +488,9 @@ button.model-pill:hover {
   font-size: 12px;
   line-height: 1.6;
 }
-.account-table { min-width: 1320px; }
+.account-table { min-width: 1420px; }
 .account-table td { vertical-align: middle; white-space: nowrap; }
+.account-table .col-act { width: 210px; }
 .account-plan { display: inline-block; padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 12px; }
 .account-usage-cell { width: 12%; min-width: 170px; }
 /* 用量列表头排序：按钮铺满表头扩大点击区；箭头在独立元素内，不混入文本节点以免影响 i18n 精确匹配 */

@@ -290,6 +290,40 @@
             </table>
           </div>
         </section>
+        <section class="page hidden" id="page-proxies">
+          <header class="page-head">
+            <h2>代理分组</h2>
+            <div class="page-head-actions">
+              <button id="btn-group-distribute" class="btn">一键均分</button>
+              <button id="btn-group-create" class="btn btn-primary">新建分组</button>
+            </div>
+          </header>
+
+          <div class="form-block">
+            <div class="block-title">出口分组</div>
+            <p class="block-desc">
+              每个分组绑定一个代理出口，账号归属分组后按组代理出站；未分组账号走全局出口。建议每组 3-5 个账号。
+            </p>
+            <table class="acc-table" style="margin-top: 12px">
+              <thead>
+                <tr>
+                  <th class="col-idx">#</th>
+                  <th>名称</th>
+                  <th>代理</th>
+                  <th>账号数</th>
+                  <th>状态</th>
+                  <th>备注</th>
+                  <th class="col-act">操作</th>
+                </tr>
+              </thead>
+              <tbody id="proxy-groups-body">
+                <tr>
+                  <td colspan="7" class="empty">加载中…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
         <section class="page hidden" id="page-api">
           <header class="page-head">
             <div>
@@ -704,6 +738,10 @@
             <div><span>正在导入账号</span><span class="task-progress-text"></span></div>
             <progress value="0" max="1"></progress>
           </div>
+          <label class="field" style="margin-bottom: 14px">
+            默认分组
+            <select id="import-proxy-group" aria-label="导入默认分组"></select>
+          </label>
           <textarea
             id="import-keys"
             class="inp"
@@ -716,6 +754,80 @@
               开始导入
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="proxy-group-mask" class="modal-mask hidden">
+      <div class="modal modal-lg">
+        <div class="modal-head">
+          <div class="modal-title" id="proxy-group-modal-title">新建分组</div>
+          <button id="proxy-group-edit-close" class="btn-link modal-x" aria-label="关闭分组窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <div class="key-edit-fields">
+            <label class="field">
+              名称
+              <input id="proxy-group-name" type="text" class="inp" placeholder="分组名称" />
+            </label>
+            <label class="field">
+              代理地址
+              <input id="proxy-group-url" type="text" class="inp mono" placeholder="socks5://user:pass@host:port，支持 {sid} 占位符按账号派生会话" autocomplete="off" />
+              <span class="cfg-hint hidden" id="proxy-group-url-hint">留空则保持原代理地址不变</span>
+            </label>
+            <label class="field">
+              备注
+              <input id="proxy-group-note" type="text" class="inp" placeholder="备注（可选）" />
+            </label>
+            <label class="field field-inline">
+              <input id="proxy-group-enabled" type="checkbox" checked />
+              启用该分组
+            </label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-proxy-group-cancel" class="btn">取消</button>
+          <button id="btn-proxy-group-save" class="btn btn-primary">创建分组</button>
+        </div>
+      </div>
+    </div>
+    <div id="distribute-mask" class="modal-mask hidden">
+      <div class="modal modal-lg">
+        <div class="modal-head">
+          <div class="modal-title">一键均分</div>
+          <button id="distribute-close" class="btn-link modal-x" aria-label="关闭均分窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <div id="distribute-form">
+            <label class="field">
+              每组账号上限
+              <input id="distribute-max" type="number" min="1" max="50" value="4" class="inp" />
+            </label>
+            <p class="cfg-hint">每个出口组最多绑定的账号数（1-50），按社区经验建议 3-5。仅分配未分组账号，且只进入启用中的分组。</p>
+          </div>
+          <div id="distribute-result" class="hidden"></div>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-distribute-cancel" class="btn">关闭</button>
+          <button id="btn-distribute-run" class="btn btn-primary">开始均分</button>
+        </div>
+      </div>
+    </div>
+    <div id="group-assign-mask" class="modal-mask hidden">
+      <div class="modal">
+        <div class="modal-head">
+          <div class="modal-title">账号改组</div>
+          <button id="group-assign-close" class="btn-link modal-x" aria-label="关闭改组窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <p class="block-desc mono" id="group-assign-email"></p>
+          <label class="field">
+            出口分组
+            <select id="group-assign-select" aria-label="选择出口分组"></select>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-group-assign-cancel" class="btn">取消</button>
+          <button id="btn-group-assign-save" class="btn btn-primary">保存</button>
         </div>
       </div>
     </div>

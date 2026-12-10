@@ -77,3 +77,48 @@ func TestPickAPIAccountRespectsKeyScope(t *testing.T) {
 		t.Fatalf("不应选中不支持该模型或不在作用域内的账号: %+v", got)
 	}
 }
+
+func TestClientForAccountUsesGroupProxy(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("config.example.yaml", []byte("admin_password: local-test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config.Load()
+	config.Update(map[string]any{"proxy": "http://global:2"})
+	if err := repository.InitDB(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		apiIndexLock.Lock()
+		apiClients = map[string]*accountClient{}
+		apiIndexLock.Unlock()
+		if err := repository.CloseDB(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	group := &repository.ProxyGroup{Name: "接入组", ProxyURL: "socks5://10.0.0.1:1080", Enabled: true}
+	if err := repository.UpsertProxyGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*repository.Account{
+		{Email: "grouped@example.com", Status: "active", Cookies: map[string]string{"sessionKey": "kg"}, ProxyGroupID: group.ID},
+		{Email: "plain@example.com", Status: "active", Cookies: map[string]string{"sessionKey": "kp"}},
+	} {
+		if err := repository.UpsertAccount(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clientForAccount(repository.AccountByEmail("grouped@example.com"))
+	clientForAccount(repository.AccountByEmail("plain@example.com"))
+
+	apiIndexLock.Lock()
+	defer apiIndexLock.Unlock()
+	if c := apiClients["grouped@example.com"]; c == nil || c.proxy != "socks5://10.0.0.1:1080" {
+		t.Fatalf("分组账号应使用组代理: %+v", c)
+	}
+	if c := apiClients["plain@example.com"]; c == nil || c.proxy != "http://global:2" {
+		t.Fatalf("未分组账号应使用全局代理: %+v", c)
+	}
+}

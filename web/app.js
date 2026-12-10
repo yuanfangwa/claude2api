@@ -280,12 +280,12 @@ function renderTable() {
   const rows = filteredAccounts();
 
   if (!ACCOUNTS.length) {
-    body.innerHTML = `<tr><td colspan="10" class="empty">暂无账号</td></tr>`;
+    body.innerHTML = `<tr><td colspan="11" class="empty">暂无账号</td></tr>`;
     $("#pager").innerHTML = "";
     return;
   }
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="10" class="empty">没有符合条件的账号</td></tr>`;
+    body.innerHTML = `<tr><td colspan="11" class="empty">没有符合条件的账号</td></tr>`;
     $("#pager").innerHTML = "";
     return;
   }
@@ -301,6 +301,7 @@ function renderTable() {
       <td class="mono">${esc(a.email)}</td>
       <td>${statusBadge(a.status)}</td>
       <td><span class="account-plan" title="${esc(a.subscription_plan)}">${esc(accountPlanText(a.subscription_plan))}</span></td>
+      <td>${accountGroupCell(a)}</td>
       <td class="account-usage-cell" title="${esc(a.usage_updated_at ? `记录于 ${fmtTime(a.usage_updated_at)}` : "")}">${renderAccountUsage(a, "5h")}</td>
       <td class="account-usage-cell" title="${esc(a.usage_updated_at ? `记录于 ${fmtTime(a.usage_updated_at)}` : "")}">${renderAccountUsage(a, "7d")}</td>
       <td class="mono">${esc(fmtTime(a.created_at) || "—")}</td>
@@ -309,6 +310,7 @@ function renderTable() {
       <td>
         <button class="btn-sm act-refresh">刷新</button>
         <button class="btn-sm act-detail">详情</button>
+        <button class="btn-sm act-group-assign">改组</button>
         <button class="btn-sm btn-danger act-del">删除</button>
       </td>
     </tr>`)
@@ -400,6 +402,8 @@ async function loadAccountModels() {
 function refreshAccountsPage() {
   loadAccounts();
   loadAccountModels();
+  // 组映射到位后重渲染，确保"分组"列徽章使用最新组名与启用状态。
+  loadProxyGroups().then(renderTable);
 }
 
 function setProgress(id, completed, total, text = `${completed}/${total}`) {
@@ -416,7 +420,7 @@ async function importAccounts() {
   const btn = $("#btn-import-submit");
   btn.disabled = true;
   try {
-    const r = await api("/api/accounts/import", "POST", { session_keys: text }, true);
+    const r = await api("/api/accounts/import", "POST", { session_keys: text, proxy_group_id: Number($("#import-proxy-group").value) || 0 }, true);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", result;
     while (true) {
@@ -436,6 +440,7 @@ async function importAccounts() {
     $("#import-keys").value = "";
     $("#import-mask").classList.add("hidden");
     await loadAccounts();
+    loadProxyGroups().then(renderTable);
     showMsg(`导入完成：成功 ${result.imported}，失败 ${result.failed}`, result.failed ? "err" : "ok");
   } catch (e) {
     showMsg("导入失败: " + e.message, "err");
@@ -535,6 +540,7 @@ async function openDetail(email) {
     ],
     ["组织 UUID", a.org_uuid || "—"],
     ["套餐", accountPlanText(a.subscription_plan)],
+    ["出口分组", accountGroupLabel(a)],
     ["套餐可用模型", a.models?.length ? a.models.map((model) => model.id).join("、") : "请刷新账号"],
     ["模型记录时间", a.models_updated_at ? fmtTime(a.models_updated_at) : "暂无记录"],
     ["5 小时用量", usageWindowText(a, "5h")],
@@ -802,6 +808,7 @@ function switchPage(name) {
   if (name === "pool") pool.load();
   if (name === "system") loadConfig();
   if (name === "keys") refreshKeysPage();
+  if (name === "proxies") refreshProxiesPage();
   if (name === "logs") loadLogs();
 }
 
@@ -1159,6 +1166,239 @@ async function deleteKey(id) {
   }
 }
 
+let PROXY_GROUPS = [];
+let editingGroupId = null;
+let groupAssignEmail = null;
+
+async function loadProxyGroups() {
+  try {
+    const data = await api("/api/proxy-groups");
+    PROXY_GROUPS = data.groups || [];
+  } catch (e) {
+    showMsg("加载分组失败: " + e.message, "err");
+  }
+  return PROXY_GROUPS;
+}
+
+function groupById(id) {
+  return PROXY_GROUPS.find((g) => g.id === id) || null;
+}
+
+function accountGroupLabel(a) {
+  const gid = a.proxy_group_id || 0;
+  if (!gid) return "全局";
+  return (groupById(gid) || {}).name || `#${gid}`;
+}
+
+function accountGroupCell(a) {
+  const gid = a.proxy_group_id || 0;
+  if (!gid) return '<span class="account-plan">全局</span>';
+  const g = groupById(gid);
+  if (!g) return `<span class="account-plan" title="#${esc(gid)}">未知分组</span>`;
+  const label = g.enabled ? g.name : `${g.name}（已停用）`;
+  return `<span class="account-plan${g.enabled ? "" : " account-plan-disabled"}" title="${esc(label)}">${esc(label)}</span>`;
+}
+
+// 组下拉统一填充：select 在 initAdmin 时已被 TomSelect 接管，需走其 options API。
+function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组）", withDisabledSuffix = false } = {}) {
+  const options = [{ value: "0", text: globalLabel }];
+  for (const g of PROXY_GROUPS) {
+    options.push({ value: String(g.id), text: withDisabledSuffix && !g.enabled ? `${g.name}（已停用）` : g.name });
+  }
+  const target = String(value);
+  const hasTarget = options.some((o) => o.value === target);
+  if (select.tomselect) {
+    const ts = select.tomselect;
+    ts.clearOptions();
+    ts.addOptions(options);
+    ts.setValue(hasTarget ? target : "0", true);
+  } else {
+    select.innerHTML = options.map((o) => `<option value="${o.value}">${esc(o.text)}</option>`).join("");
+    select.value = hasTarget ? target : "0";
+  }
+}
+
+async function refreshProxiesPage() {
+  await loadProxyGroups();
+  renderProxyGroups();
+}
+
+function renderProxyGroups() {
+  const body = $("#proxy-groups-body");
+  if (!PROXY_GROUPS.length) {
+    body.innerHTML = `<tr><td colspan="7" class="empty">暂无分组</td></tr>`;
+    return;
+  }
+  body.innerHTML = PROXY_GROUPS
+    .map(
+      (g, i) => `
+    <tr data-id="${g.id}">
+      <td>${i + 1}</td>
+      <td>${esc(g.name)}</td>
+      <td><span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
+      <td>${g.account_count}</td>
+      <td><span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span></td>
+      <td>${esc(g.note || "—")}</td>
+      <td>
+        <button class="btn-sm act-group-edit">编辑</button>
+        <button class="btn-sm btn-danger act-group-del">删除</button>
+      </td>
+    </tr>`,
+    )
+    .join("");
+}
+
+function openProxyGroupModal(g) {
+  editingGroupId = g ? g.id : null;
+  $("#proxy-group-modal-title").textContent = g ? "编辑分组" : "新建分组";
+  $("#proxy-group-name").value = g ? g.name : "";
+  // 编辑模式代理地址必须留空：提交空串 = 后端保持原 URL 不变（避免回传脱敏串写坏凭证）。
+  $("#proxy-group-url").value = "";
+  $("#proxy-group-note").value = g ? g.note : "";
+  $("#proxy-group-enabled").checked = g ? !!g.enabled : true;
+  $("#proxy-group-url-hint").classList.toggle("hidden", !g);
+  $("#btn-proxy-group-save").textContent = g ? "保存" : "创建分组";
+  $("#proxy-group-mask").classList.remove("hidden");
+  $("#proxy-group-name").focus();
+}
+
+function closeProxyGroupModal() {
+  editingGroupId = null;
+  $("#proxy-group-mask").classList.add("hidden");
+}
+
+async function saveProxyGroupModal() {
+  const name = $("#proxy-group-name").value.trim();
+  const url = $("#proxy-group-url").value.trim();
+  const note = $("#proxy-group-note").value.trim();
+  const enabled = $("#proxy-group-enabled").checked;
+  if (!name) return showMsg("请输入分组名称", "err");
+  if (editingGroupId === null && !url) return showMsg("请输入代理地址", "err");
+  const btn = $("#btn-proxy-group-save");
+  btn.disabled = true;
+  try {
+    if (editingGroupId === null) {
+      await api("/api/proxy-groups/create", "POST", { name, proxy_url: url, note, enabled });
+      showMsg("分组已创建", "ok");
+    } else {
+      await api("/api/proxy-groups/update", "POST", { id: editingGroupId, name, proxy_url: url, note, enabled });
+      showMsg("分组已更新", "ok");
+    }
+    closeProxyGroupModal();
+    await refreshProxiesPage();
+  } catch (e) {
+    showMsg((editingGroupId === null ? "创建分组失败: " : "更新分组失败: ") + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteProxyGroup(id) {
+  const g = PROXY_GROUPS.find((x) => String(x.id) === String(id));
+  if (!g) return;
+  const ok = await confirmDialog(
+    `确认删除分组「${g.name}」？组内 ${g.account_count} 个账号将解绑回全局出口。`,
+    { title: "删除分组" },
+  );
+  if (!ok) return;
+  try {
+    await api("/api/proxy-groups/delete", "POST", { id: g.id });
+    await refreshProxiesPage();
+    await loadAccounts();
+    renderTable();
+    showMsg("分组已删除", "ok");
+  } catch (e) {
+    showMsg("删除分组失败: " + e.message, "err");
+  }
+}
+
+function openDistribute() {
+  $("#distribute-max").value = 4;
+  $("#distribute-result").innerHTML = "";
+  $("#distribute-result").classList.add("hidden");
+  $("#distribute-form").classList.remove("hidden");
+  $("#distribute-mask").classList.remove("hidden");
+  $("#distribute-max").focus();
+}
+
+function closeDistribute() {
+  $("#distribute-mask").classList.add("hidden");
+}
+
+function renderDistributeResult(data) {
+  const groups = data.groups || [];
+  const unassigned = data.unassigned || [];
+  const rows = groups
+    .map(
+      (g) =>
+        `<div class="distribute-row"><span class="distribute-name">${esc(g.name)}</span><span>新分 ${g.assigned} 个（原有 ${g.existing} 个）</span></div>`,
+    )
+    .join("");
+  const un = unassigned.length
+    ? `<div class="distribute-unassigned"><div class="distribute-unassigned-title">未能分配的账号</div><div class="mono">${esc(unassigned.join("、"))}</div></div>`
+    : "";
+  $("#distribute-form").classList.add("hidden");
+  const box = $("#distribute-result");
+  box.innerHTML = rows + un;
+  box.classList.remove("hidden");
+}
+
+async function runDistribute() {
+  const max = Number($("#distribute-max").value);
+  if (!Number.isInteger(max) || max < 1 || max > 50) {
+    return showMsg("每组上限必须是 1-50 的整数", "err");
+  }
+  const btn = $("#btn-distribute-run");
+  btn.disabled = true;
+  btn.textContent = "均分中…";
+  try {
+    const data = await api("/api/proxy-groups/distribute", "POST", { max_per_group: max });
+    renderDistributeResult(data);
+    await loadProxyGroups();
+    await loadAccounts();
+    const unassigned = (data.unassigned || []).length;
+    showMsg(unassigned ? `均分完成，${unassigned} 个账号未能分配` : "均分完成", "ok");
+  } catch (e) {
+    showMsg("均分失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "开始均分";
+  }
+}
+
+function openGroupAssign(email) {
+  const a = ACCOUNTS.find((x) => x.email === email);
+  if (!a) return;
+  groupAssignEmail = email;
+  $("#group-assign-email").textContent = email;
+  fillGroupSelect($("#group-assign-select"), { value: a.proxy_group_id || 0, withDisabledSuffix: true });
+  $("#group-assign-mask").classList.remove("hidden");
+}
+
+function closeGroupAssign() {
+  groupAssignEmail = null;
+  $("#group-assign-mask").classList.add("hidden");
+}
+
+async function saveGroupAssign() {
+  if (!groupAssignEmail) return;
+  const email = groupAssignEmail;
+  const gid = Number($("#group-assign-select").value) || 0;
+  const btn = $("#btn-group-assign-save");
+  btn.disabled = true;
+  try {
+    await api("/api/accounts/update", "POST", { email, proxy_group_id: gid });
+    closeGroupAssign();
+    await loadProxyGroups();
+    await loadAccounts();
+    showMsg("分组已更新", "ok");
+  } catch (e) {
+    showMsg("更新分组失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 let logsPage = 1;
 let logsPageSize = 10;
 let logsTotal = 0;
@@ -1379,6 +1619,7 @@ $("#btn-refresh").addEventListener("click", refreshAccountsPage);
 $("#btn-refresh-all").addEventListener("click", refreshAllAccounts);
 $("#btn-import").addEventListener("click", () => {
   $("#import-progress").classList.add("hidden");
+  fillGroupSelect($("#import-proxy-group"), { value: 0, globalLabel: "不绑定" });
   $("#import-mask").classList.remove("hidden");
   $("#import-keys").focus();
 });
@@ -1497,6 +1738,39 @@ $("#key-edit-mask").addEventListener("click", (e) => {
   if (e.target === $("#key-edit-mask")) closeEditKey();
 });
 
+$("#btn-group-create").addEventListener("click", () => openProxyGroupModal(null));
+$("#btn-group-distribute").addEventListener("click", openDistribute);
+$("#proxy-groups-body").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr) return;
+  if (e.target.classList.contains("act-group-del")) deleteProxyGroup(tr.dataset.id);
+  else if (e.target.classList.contains("act-group-edit")) {
+    const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
+    if (g) openProxyGroupModal(g);
+  }
+});
+$("#btn-proxy-group-save").addEventListener("click", saveProxyGroupModal);
+for (const id of ["#btn-proxy-group-cancel", "#proxy-group-edit-close"]) {
+  $(id).addEventListener("click", closeProxyGroupModal);
+}
+$("#proxy-group-mask").addEventListener("click", (e) => {
+  if (e.target === $("#proxy-group-mask")) closeProxyGroupModal();
+});
+$("#btn-distribute-run").addEventListener("click", runDistribute);
+for (const id of ["#btn-distribute-cancel", "#distribute-close"]) {
+  $(id).addEventListener("click", closeDistribute);
+}
+$("#distribute-mask").addEventListener("click", (e) => {
+  if (e.target === $("#distribute-mask")) closeDistribute();
+});
+$("#btn-group-assign-save").addEventListener("click", saveGroupAssign);
+for (const id of ["#btn-group-assign-cancel", "#group-assign-close"]) {
+  $(id).addEventListener("click", closeGroupAssign);
+}
+$("#group-assign-mask").addEventListener("click", (e) => {
+  if (e.target === $("#group-assign-mask")) closeGroupAssign();
+});
+
 $("#detail-close").addEventListener("click", closeDetail);
 $("#detail-mask").addEventListener("click", (e) => {
   if (e.target === $("#detail-mask")) closeDetail();
@@ -1506,7 +1780,14 @@ document.addEventListener("keydown", (e) => {
     closeDetail();
   if (e.key === "Escape" && !$("#key-edit-mask").classList.contains("hidden"))
     closeEditKey();
-  if (e.key === "Escape") $("#import-mask").classList.add("hidden");
+  if (e.key === "Escape") {
+    $("#import-mask").classList.add("hidden");
+    $("#distribute-mask").classList.add("hidden");
+    if (!$("#proxy-group-mask").classList.contains("hidden"))
+      closeProxyGroupModal();
+    if (!$("#group-assign-mask").classList.contains("hidden"))
+      closeGroupAssign();
+  }
 });
 
 $("#status-tabs").addEventListener("click", (e) => {
@@ -1586,6 +1867,8 @@ $("#acc-body").addEventListener("click", (e) => {
   if (e.target.classList.contains("act-refresh"))
     refreshAccount(email, e.target);
   else if (e.target.classList.contains("act-detail")) openDetail(email);
+  else if (e.target.classList.contains("act-group-assign"))
+    openGroupAssign(email);
   else if (e.target.classList.contains("act-del")) deleteOne(email);
 });
 
