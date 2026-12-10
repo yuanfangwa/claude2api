@@ -492,6 +492,33 @@ button.model-pill:hover {
 .account-table td { vertical-align: middle; white-space: nowrap; }
 .account-plan { display: inline-block; padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--hover); color: var(--fg); font-size: 12px; }
 .account-usage-cell { width: 12%; min-width: 170px; }
+/* 用量列表头排序：按钮铺满表头扩大点击区；箭头在独立元素内，不混入文本节点以免影响 i18n 精确匹配 */
+th.sortable { padding: 0; }
+th.sortable .th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s ease-out;
+}
+th.sortable .th-sort:hover { color: var(--fg); }
+th.sortable .th-sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sort-ind { font-size: 11px; line-height: 1; color: var(--border-strong); }
+.sort-ind::before { content: "↕"; }
+th.sort-asc .sort-ind { color: var(--accent); }
+th.sort-asc .sort-ind::before { content: "↑"; }
+th.sort-desc .sort-ind { color: var(--accent); }
+th.sort-desc .sort-ind::before { content: "↓"; }
 .account-usage { --usage-color: var(--ok); max-width: 200px; padding: 2px 0; }
 .account-usage.high { --usage-color: var(--warn); }
 .account-usage.full { --usage-color: var(--err); }

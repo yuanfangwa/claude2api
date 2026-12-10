@@ -113,6 +113,7 @@
     "套餐": "Plan",
     "5 小时用量": "5-hour usage",
     "7 天用量": "7-day usage",
+    "点击按用量排序": "Click to sort by usage",
     "创建日期": "Created",
     "已存活": "Age",
     "上次刷新": "Last refresh",

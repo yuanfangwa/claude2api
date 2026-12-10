@@ -75,6 +75,8 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
 
 let filterStatus = "all";
 let searchKw = "";
+let sortKey = "";
+let sortDir = "desc";
 let curPage = 1;
 let pageSize = 10;
 
@@ -242,15 +244,34 @@ function fmtSurvived(t) {
   return `${sec} 秒`;
 }
 
+// 排序键：无记录返回 null（无论升降序恒排最后）；窗口已到重置时间按 0 计（待更新 = 实际已空闲）。
+function usageSortValue(account, key) {
+  const window = account.usage?.windows?.[key];
+  if (!window || typeof window.utilization !== "number") return null;
+  if (Date.now() >= (window.resets_at || 0) * 1000) return 0;
+  return window.utilization;
+}
+
 function filteredAccounts() {
   const kw = searchKw.trim().toLowerCase();
-  return ACCOUNTS.filter((a) => {
+  const rows = ACCOUNTS.filter((a) => {
     if (filterStatus !== "all" && statusOf(a) !== filterStatus) return false;
     if (kw) {
       const hay = String(a.email || "").toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
+  });
+  if (!sortKey) return rows;
+  const dir = sortDir === "asc" ? 1 : -1;
+  return rows.sort((a, b) => {
+    const va = usageSortValue(a, sortKey);
+    const vb = usageSortValue(b, sortKey);
+    if (va === null || vb === null) {
+      if (va === vb) return 0;
+      return va === null ? 1 : -1;
+    }
+    return (va - vb) * dir;
   });
 }
 
@@ -1499,6 +1520,40 @@ $("#status-tabs").addEventListener("click", (e) => {
   tab.classList.add("active");
   renderTable();
 });
+
+function updateSortIndicators() {
+  $("#acc-head")
+    .querySelectorAll("th.sortable")
+    .forEach((th) => {
+      const active = th.dataset.sortKey === sortKey;
+      th.setAttribute(
+        "aria-sort",
+        active ? (sortDir === "asc" ? "ascending" : "descending") : "none",
+      );
+      th.classList.toggle("sort-asc", active && sortDir === "asc");
+      th.classList.toggle("sort-desc", active && sortDir === "desc");
+    });
+}
+
+// 用量列表头三态切换：降序（用量最高在前）→ 升序 → 恢复默认导入顺序。
+$("#acc-head").addEventListener("click", (e) => {
+  const btn = e.target.closest(".th-sort");
+  if (!btn) return;
+  const key = btn.closest("th").dataset.sortKey;
+  if (sortKey !== key) {
+    sortKey = key;
+    sortDir = "desc";
+  } else if (sortDir === "desc") {
+    sortDir = "asc";
+  } else {
+    sortKey = "";
+    sortDir = "desc";
+  }
+  curPage = 1;
+  updateSortIndicators();
+  renderTable();
+});
+updateSortIndicators();
 
 let searchTimer = null;
 $("#search").addEventListener("input", (e) => {

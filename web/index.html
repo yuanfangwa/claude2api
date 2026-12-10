@@ -210,14 +210,24 @@
 
           <div class="table-area">
             <table class="acc-table account-table">
-              <thead>
+              <thead id="acc-head">
                 <tr>
                   <th class="col-idx">#</th>
                   <th>邮箱</th>
                   <th>状态</th>
                   <th>套餐</th>
-                  <th class="account-usage-cell">5 小时用量</th>
-                  <th class="account-usage-cell">7 天用量</th>
+                  <th class="account-usage-cell sortable" data-sort-key="5h">
+                    <button type="button" class="th-sort" title="点击按用量排序">
+                      <span>5 小时用量</span>
+                      <span class="sort-ind" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th class="account-usage-cell sortable" data-sort-key="7d">
+                    <button type="button" class="th-sort" title="点击按用量排序">
+                      <span>7 天用量</span>
+                      <span class="sort-ind" aria-hidden="true"></span>
+                    </button>
+                  </th>
                   <th>创建日期</th>
                   <th>已存活</th>
                   <th>上次刷新</th>
