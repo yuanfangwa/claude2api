@@ -2010,6 +2010,50 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   line-height: 1.7;
 }
 
+/* 机场托管（mihomo） */
+.mihomo-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mihomo-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+.mihomo-warning {
+  color: var(--err);
+  font-weight: 600;
+  margin: 10px 0 0;
+}
+.alive-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.alive-dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(63, 125, 88, 0.15);
+}
+.alive-dot.off {
+  background: transparent;
+  border: 2px solid var(--err);
+  width: 7px;
+  height: 7px;
+}
+.badge.mihomo {
+  color: #3474a3;
+  border-color: rgba(52, 116, 163, 0.4);
+  background: rgba(52, 116, 163, 0.08);
+}
+
 @media (max-width: 720px) {
   .app {
     flex-direction: column;

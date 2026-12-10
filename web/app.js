@@ -82,6 +82,7 @@ let pageSize = 10;
 
 const CONFIG_FIELDS = [
   "proxy",
+  "subscription_url",
   "retry_count",
   "max_chat_history_length",
   "chat_delete",
@@ -1219,7 +1220,8 @@ function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组�
 }
 
 async function refreshProxiesPage() {
-  await loadProxyGroups();
+  // 组列表、配置（回填脱敏订阅地址）与托管状态并行加载。
+  await Promise.all([loadProxyGroups(), loadConfig(), loadMihomoStatus()]);
   renderProxyGroups();
 }
 
@@ -1234,8 +1236,8 @@ function renderProxyGroups() {
       (g, i) => `
     <tr data-id="${g.id}">
       <td>${i + 1}</td>
-      <td>${esc(g.name)}</td>
-      <td><span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
+      <td>${esc(g.name)}${g.mihomo ? ' <span class="badge mihomo">托管</span>' : ""}</td>
+      <td>${groupAliveDot(g)}<span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
       <td>${g.account_count}</td>
       <td><span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span></td>
       <td>${esc(g.note || "—")}</td>
@@ -1246,6 +1248,98 @@ function renderProxyGroups() {
     </tr>`,
     )
     .join("");
+}
+
+// enabled 组才有端口拨号探测结果（后端语义）；disabled 组不显示指示点。
+function groupAliveDot(g) {
+  if (!g.enabled) return "";
+  const ok = !!g.alive;
+  return `<span class="alive-dot ${ok ? "on" : "off"}" title="${ok ? "端口存活" : "端口不可达"}"></span>`;
+}
+
+let MIHOMO = null;
+
+async function loadMihomoStatus() {
+  try {
+    MIHOMO = await api("/api/mihomo/status");
+  } catch (e) {
+    MIHOMO = null;
+  }
+  renderMihomoStatus();
+}
+
+function renderMihomoStatus() {
+  const state = $("#mihomo-state");
+  const sub = $("#mihomo-subscription");
+  const port = $("#mihomo-port");
+  if (!MIHOMO) {
+    state.textContent = "读取失败";
+    state.className = "badge error";
+    sub.textContent = "—";
+    port.textContent = "";
+    return;
+  }
+  state.textContent = MIHOMO.running ? "运行中" : "已停止";
+  state.className = `badge ${MIHOMO.running ? "active" : "unknown"}`;
+  sub.textContent = MIHOMO.configured ? MIHOMO.subscription_masked : "未配置";
+  port.textContent = MIHOMO.port_start ? `端口起点 ${MIHOMO.port_start}` : "";
+}
+
+async function saveMihomoSubscription() {
+  const btn = $("#btn-mihomo-save");
+  btn.disabled = true;
+  try {
+    // 只提交订阅字段（config 为按 key 的 patch）；脱敏串或空串 = 后端保持现值。
+    await api("/api/config", "POST", { subscription_url: $("#cfg-subscription_url").value.trim() });
+    showMsg("订阅已保存", "ok");
+    await Promise.all([loadConfig(), loadMihomoStatus()]);
+  } catch (e) {
+    showMsg("保存订阅失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function syncMihomo() {
+  const btn = $("#btn-mihomo-sync");
+  btn.disabled = true;
+  btn.textContent = "同步中…";
+  $("#mihomo-warning").classList.add("hidden");
+  try {
+    const data = await api("/api/mihomo/sync", "POST", {});
+    const stats = data.stats || {};
+    showMsg(
+      `同步完成：共 ${data.nodes} 个节点，新增 ${stats.created ?? 0}，更新 ${stats.updated ?? 0}，禁用 ${stats.disabled ?? 0}`,
+      "ok",
+    );
+    if (data.warning) {
+      const warn = $("#mihomo-warning");
+      warn.textContent = `分组已同步但 mihomo 启动失败：${data.warning}`;
+      warn.classList.remove("hidden");
+    }
+    await Promise.all([loadMihomoStatus(), loadProxyGroups(), loadConfig()]);
+    renderProxyGroups();
+  } catch (e) {
+    showMsg("同步订阅失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "同步订阅";
+  }
+}
+
+async function stopMihomo() {
+  const ok = await confirmDialog("确认停止内置 mihomo？托管分组的代理将不可用，直至再次同步。", {
+    title: "停止机场托管",
+    okText: "确认停止",
+  });
+  if (!ok) return;
+  try {
+    await api("/api/mihomo/stop", "POST", {});
+    showMsg("已停止机场托管", "ok");
+    await loadMihomoStatus();
+  } catch (e) {
+    showMsg("停止机场托管失败: " + e.message, "err");
+  }
 }
 
 function openProxyGroupModal(g) {
@@ -1742,6 +1836,9 @@ $("#key-edit-mask").addEventListener("click", (e) => {
 
 $("#btn-group-create").addEventListener("click", () => openProxyGroupModal(null));
 $("#btn-group-distribute").addEventListener("click", openDistribute);
+$("#btn-mihomo-save").addEventListener("click", saveMihomoSubscription);
+$("#btn-mihomo-sync").addEventListener("click", syncMihomo);
+$("#btn-mihomo-stop").addEventListener("click", stopMihomo);
 $("#proxy-groups-body").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-id]");
   if (!tr) return;

@@ -299,6 +299,31 @@
             </div>
           </header>
 
+          <div class="form-block" style="margin-bottom: 20px">
+            <div class="block-title">机场托管</div>
+            <p class="block-desc">
+              内置 mihomo 托管机场订阅：解析 clash 订阅节点为托管分组的代理出口，自动端口监听与健康探测。填写订阅地址后点击“同步订阅”。
+            </p>
+            <div class="mihomo-status">
+              <span class="badge unknown" id="mihomo-state">加载中…</span>
+              <span id="mihomo-subscription">未配置</span>
+              <span id="mihomo-port"></span>
+            </div>
+            <div class="settings-grid">
+              <label class="field">
+                机场订阅地址
+                <input id="cfg-subscription_url" type="text" class="inp mono" placeholder="https://sub.example.com/link?token=xxxx" autocomplete="off" />
+                <span class="cfg-hint">留空或保持脱敏值 = 不修改；填入明文新地址才会更新。</span>
+              </label>
+            </div>
+            <p class="cfg-hint mihomo-warning hidden" id="mihomo-warning" role="alert"></p>
+            <div class="mihomo-buttons">
+              <button id="btn-mihomo-save" class="btn">保存订阅</button>
+              <button id="btn-mihomo-sync" class="btn btn-primary">同步订阅</button>
+              <button id="btn-mihomo-stop" class="btn">停止</button>
+            </div>
+          </div>
+
           <div class="form-block">
             <div class="block-title">出口分组</div>
             <p class="block-desc">
