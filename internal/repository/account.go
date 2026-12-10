@@ -14,6 +14,7 @@ type Account struct {
 	Cookies          map[string]string `json:"-" gorm:"serializer:json"`
 	Status           string            `json:"status,omitempty"`
 	SubscriptionPlan string            `json:"subscription_plan"`
+	ProxyGroupID     int64             `json:"proxy_group_id"`
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`
 	Usage            *AccountUsage     `json:"usage" gorm:"serializer:json;type:text"`

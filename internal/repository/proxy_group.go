@@ -1,0 +1,130 @@
+package repository
+
+import (
+	"errors"
+	"net/url"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+// ProxyGroup 是一个出口分组：组内账号经该组的代理出站。
+type ProxyGroup struct {
+	ID       int64  `json:"id" gorm:"primaryKey"`
+	Name     string `json:"name" gorm:"uniqueIndex;not null"`
+	ProxyURL string `json:"proxy_url" gorm:"not null;default:''"`
+	Enabled  bool   `json:"enabled" gorm:"not null;default:true"`
+	Note     string `json:"note" gorm:"not null;default:''"`
+	CreatedAt string `json:"created_at" gorm:"not null;default:''"`
+}
+
+// TableName 指定表名。
+func (ProxyGroup) TableName() string {
+	return "proxy_groups"
+}
+
+// proxySchemes 允许的代理协议（tls-client SetProxy 支持范围）。
+var proxySchemes = map[string]bool{
+	"http": true, "https": true,
+	"socks4": true, "socks4a": true, "socks5": true, "socks5h": true,
+}
+
+// NormalizeProxyGroup 校验组名与代理地址。
+// 代理地址必填且协议受限；`{sid}` 占位符最多一个（按账号派生 sticky 会话）。
+func NormalizeProxyGroup(name, proxyURL string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("分组名称不能为空")
+	}
+	u := strings.TrimSpace(proxyURL)
+	if u == "" {
+		return errors.New("代理地址不能为空")
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return errors.New("代理地址格式无效")
+	}
+	if !proxySchemes[strings.ToLower(parsed.Scheme)] {
+		return errors.New("代理地址仅支持 http/https/socks4/socks4a/socks5/socks5h 协议")
+	}
+	if parsed.Host == "" {
+		return errors.New("代理地址缺少主机")
+	}
+	opens, closes := strings.Count(u, "{"), strings.Count(u, "}")
+	if opens != closes {
+		return errors.New("代理地址占位符花括号不配对")
+	}
+	if opens > 0 && (opens > 1 || !strings.Contains(u, "{sid}")) {
+		return errors.New("代理地址仅支持一个 {sid} 占位符")
+	}
+	return nil
+}
+
+// ListProxyGroups 返回全部出口分组（按 ID 升序）。
+func ListProxyGroups() []ProxyGroup {
+	var out []ProxyGroup
+	if err := db.Order("id ASC").Find(&out).Error; err != nil {
+		return []ProxyGroup{}
+	}
+	return out
+}
+
+// ProxyGroupByID 按 ID 取分组。
+func ProxyGroupByID(id int64) (ProxyGroup, bool) {
+	if id <= 0 {
+		return ProxyGroup{}, false
+	}
+	var g ProxyGroup
+	if db.First(&g, id).Error != nil {
+		return ProxyGroup{}, false
+	}
+	return g, true
+}
+
+// UpsertProxyGroup 插入或更新分组；ID 为 0 时插入并回填 ID。
+func UpsertProxyGroup(g *ProxyGroup) error {
+	if err := NormalizeProxyGroup(g.Name, g.ProxyURL); err != nil {
+		return err
+	}
+	g.Name = strings.TrimSpace(g.Name)
+	g.ProxyURL = strings.TrimSpace(g.ProxyURL)
+	if g.ID == 0 {
+		g.CreatedAt = nowUTC()
+		return db.Create(g).Error
+	}
+	var existing ProxyGroup
+	if db.First(&existing, g.ID).Error != nil {
+		return errors.New("分组不存在")
+	}
+	g.CreatedAt = existing.CreatedAt
+	return db.Save(g).Error
+}
+
+// DeleteProxyGroup 删除分组并解绑组内账号（单事务，避免脏绑定）。
+func DeleteProxyGroup(id int64) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Account{}).Where("proxy_group_id = ?", id).Update("proxy_group_id", 0).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&ProxyGroup{}, id).Error
+	})
+}
+
+// CountAccountsByGroup 统计各分组的绑定账号数（未分组不计入）。
+func CountAccountsByGroup() map[int64]int {
+	out := map[int64]int{}
+	var rows []struct {
+		ProxyGroupID int64
+		Count        int64
+	}
+	if err := db.Model(&Account{}).
+		Select("proxy_group_id, COUNT(*) as count").
+		Where("proxy_group_id > 0").
+		Group("proxy_group_id").
+		Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[r.ProxyGroupID] = int(r.Count)
+	}
+	return out
+}
