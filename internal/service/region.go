@@ -1,13 +1,7 @@
 package service
 
 import (
-	"bufio"
-	"context"
-	"errors"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -26,27 +20,26 @@ const (
 )
 
 const (
-	// regionProbeTimeout 单个出口的实测超时。
-	regionProbeTimeout = 8 * time.Second
+	// regionProbeTimeout 单次出口实测的超时。机场节点首连偏慢（实测 1.5–4.5 秒），
+	// 启动期带宽紧张时更久；超时的出口当轮还会重试一次。
+	regionProbeTimeout = 10 * time.Second
 	// regionProbeWorkers 并发实测的出口数上限。
 	regionProbeWorkers = 5
 	// regionCheckSettleDelay 同步订阅后等 mihomo 加载节点再实测。
 	regionCheckSettleDelay = 5 * time.Second
+	// regionCatchUpRounds / regionCatchUpDelay 是后台检测仍有失败出口时的补测轮数与间隔：
+	// 启动期账号逐个预热会挤占带宽，首轮大量超时属常态，隔几分钟再测即可补上。
+	regionCatchUpRounds = 2
+	regionCatchUpDelay  = 3 * time.Minute
 	// regionRecheckInitialDelay 启动后首次实测的等待（给 mihomo 拉起留时间）。
 	regionRecheckInitialDelay = time.Minute
 	// regionRecheckPeriod 定时复测周期：机场出口会变，受限状态需要跟随。
 	regionRecheckPeriod = 6 * time.Hour
-	// regionTraceBodyLimit 探测响应的读取上限。
-	regionTraceBodyLimit = 64 << 10
+	// regionFailedNameLimit 是检测日志里点名的失败组上限。
+	regionFailedNameLimit = 20
 	// shortCodeMaxLen 是按"整词"匹配的关键词最大长度。
 	shortCodeMaxLen = 3
 )
-
-// regionTraceURL 是经出口访问并返回 loc=<国家码> 的探测端点；测试可替换。
-var regionTraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
-
-// fetchExitRegion 经指定代理探测出口国家码；测试可替换。
-var fetchExitRegion = probeExitRegion
 
 var regionCheckMu sync.Mutex
 
@@ -213,7 +206,8 @@ type RegionCheckResult struct {
 }
 
 // CheckGroupRegions 经每个分组的代理实测出口国家码并套用限制规则。同一时刻只跑一轮，
-// 已有检测在进行时返回 ok=false。探测失败的组保持原有地区与受限状态不变。
+// 已有检测在进行时返回 ok=false。首轮探测失败的出口当轮重试一次；仍失败的组保持
+// 原有地区与受限状态不变。
 func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 	if !regionCheckMu.TryLock() {
 		return RegionCheckResult{}, false
@@ -222,19 +216,7 @@ func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 
 	groups := repository.ListProxyGroups()
 	keywords := config.BlockedRegionList()
-	result = RegionCheckResult{Groups: make([]RegionInfo, len(groups))}
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, regionProbeWorkers)
-	for i, g := range groups {
-		wg.Add(1)
-		go func(i int, g repository.ProxyGroup) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			result.Groups[i] = checkGroupRegion(g, keywords)
-		}(i, g)
-	}
-	wg.Wait()
+	result.Groups = retryFailedProbes(groups, probeGroups(groups, keywords), keywords)
 
 	for _, info := range result.Groups {
 		switch {
@@ -250,8 +232,46 @@ func CheckGroupRegions() (result RegionCheckResult, ok bool) {
 			}
 		}
 	}
-	slog.Info("[代理分组] 出口地区检测完成", "detected", result.Detected, "blocked", result.Blocked, "failed", result.Failed, "skipped", result.Skipped)
+	slog.Info("[代理分组] 出口地区检测完成", "detected", result.Detected, "blocked", result.Blocked,
+		"failed", result.Failed, "skipped", result.Skipped, "failed_groups", failedGroupNames(result.Groups))
 	return result, true
+}
+
+// retryFailedProbes 把首轮探测失败的出口再测一次并写回结果。机场节点冷启动、启动期
+// 带宽紧张都会让首次连接超时，此时链路已预热，重试大多能过。
+func retryFailedProbes(groups []repository.ProxyGroup, first []RegionInfo, keywords []string) []RegionInfo {
+	var failed []int
+	for i, info := range first {
+		if info.Error != "" && info.Reason != nodeVanishedReason {
+			failed = append(failed, i)
+		}
+	}
+	if len(failed) == 0 {
+		return first
+	}
+	retry := make([]repository.ProxyGroup, len(failed))
+	for i, idx := range failed {
+		retry[i] = groups[idx]
+	}
+	for i, info := range probeGroups(retry, keywords) {
+		first[failed[i]] = info
+	}
+	return first
+}
+
+// failedGroupNames 返回探测失败组的名单（最多点名 regionFailedNameLimit 个），
+// 供日志定位问题出口。只含组名，不含代理地址。
+func failedGroupNames(infos []RegionInfo) string {
+	names := make([]string, 0, len(infos))
+	for _, info := range infos {
+		if info.Error != "" && info.Reason != nodeVanishedReason {
+			names = append(names, info.Name)
+		}
+	}
+	if len(names) > regionFailedNameLimit {
+		names = append(names[:regionFailedNameLimit], "…")
+	}
+	return strings.Join(names, ",")
 }
 
 func checkGroupRegion(g repository.ProxyGroup, keywords []string) RegionInfo {
@@ -281,76 +301,4 @@ func checkGroupRegion(g repository.ProxyGroup, keywords []string) RegionInfo {
 		slog.Warn("[代理分组] 出口地区受限，组内账号不再参与调度", "group", g.Name, "region", code, "reason", info.Reason)
 	}
 	return info
-}
-
-// ScheduleRegionCheck 在延迟后后台跑一轮地区检测（已有检测在进行则跳过）。
-func ScheduleRegionCheck(delay time.Duration) {
-	go func() {
-		time.Sleep(delay)
-		if len(repository.ListProxyGroups()) > 0 {
-			CheckGroupRegions()
-		}
-	}()
-}
-
-// ScheduleRegionCheckAfterSync 在同步订阅、mihomo 拉起后延迟实测一轮。
-func ScheduleRegionCheckAfterSync() {
-	ScheduleRegionCheck(regionCheckSettleDelay)
-}
-
-// StartRegionCheckLoop 启动定时地区复测；没有分组时不产生任何探测。
-func StartRegionCheckLoop() {
-	go func() {
-		time.Sleep(regionRecheckInitialDelay)
-		for {
-			if len(repository.ListProxyGroups()) > 0 {
-				CheckGroupRegions()
-			}
-			time.Sleep(regionRecheckPeriod)
-		}
-	}()
-}
-
-// probeExitRegion 经指定代理访问探测端点，解析 loc=<国家码>。
-// 错误信息不回显底层错误：其中可能带出代理地址与凭证。
-func probeExitRegion(proxyURL string) (string, error) {
-	// {sid} 占位符在没有账号上下文时用固定值占位，仅用于探测。
-	u, err := url.Parse(strings.ReplaceAll(strings.TrimSpace(proxyURL), "{sid}", "region-check"))
-	if err != nil || u.Host == "" {
-		return "", errors.New("代理地址无效")
-	}
-	switch u.Scheme {
-	case "http", "https", "socks5":
-	case "socks5h":
-		u.Scheme = "socks5"
-	default:
-		return "", errors.New("该代理协议暂不支持地区检测")
-	}
-	transport := &http.Transport{Proxy: http.ProxyURL(u)}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: regionProbeTimeout}
-	resp, err := client.Get(regionTraceURL)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return "", errors.New("出口超时")
-		}
-		return "", errors.New("出口不可达")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("探测端点返回异常")
-	}
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, regionTraceBodyLimit))
-	for scanner.Scan() {
-		code, found := strings.CutPrefix(scanner.Text(), "loc=")
-		if !found {
-			continue
-		}
-		code = strings.ToUpper(strings.TrimSpace(code))
-		if len(code) == 2 && isASCIILetter(code[0]) && isASCIILetter(code[1]) {
-			return code, nil
-		}
-		break
-	}
-	return "", errors.New("未能识别出口地区")
 }

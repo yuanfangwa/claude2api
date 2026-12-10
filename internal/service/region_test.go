@@ -311,7 +311,7 @@ func TestCheckGroupRegions(t *testing.T) {
 	setupSyncTest(t)
 	origFetch := fetchExitRegion
 	t.Cleanup(func() { fetchExitRegion = origFetch })
-	var calls int32
+	var calls, flakyCalls int32
 	fetchExitRegion = func(proxyURL string) (string, error) {
 		atomic.AddInt32(&calls, 1)
 		switch proxyURL {
@@ -319,10 +319,16 @@ func TestCheckGroupRegions(t *testing.T) {
 			return "HK", nil
 		case "socks5://127.0.0.1:2", "socks5://127.0.0.1:3":
 			return "JP", nil
+		case "socks5://127.0.0.1:4":
+			// 首次超时、重试成功：机场节点冷启动时的典型表现。
+			if atomic.AddInt32(&flakyCalls, 1) == 1 {
+				return "", errors.New("出口超时")
+			}
+			return "SG", nil
 		case "socks5://127.0.0.1:6":
 			return "TW", nil
 		}
-		return "", errors.New("出口不可达")
+		return "", errors.New("出口超时")
 	}
 
 	make := func(name, url, region, reason string) repository.ProxyGroup {
@@ -338,19 +344,21 @@ func TestCheckGroupRegions(t *testing.T) {
 	fresh := make("甲", "socks5://127.0.0.1:1", "", "")
 	wasRegionBlocked := make("乙", "socks5://127.0.0.1:2", "HK", RegionRestriction("HK", nil))
 	wasNameBlocked := make("丙", "socks5://127.0.0.1:3", "", nameBlockedPrefix+"香港")
-	unreachable := make("丁", "socks5://127.0.0.1:4", "SG", "")
+	flaky := make("丁", "socks5://127.0.0.1:4", "DE", "")
 	vanished := make("戊", "socks5://127.0.0.1:5", "US", nodeVanishedReason)
 	taiwan := make("己", "socks5://127.0.0.1:6", "", "")
+	dead := make("庚", "socks5://127.0.0.1:7", "JP", "")
 
 	res, ok := CheckGroupRegions()
 	if !ok {
 		t.Fatal("首次检测应执行")
 	}
-	if res.Detected != 4 || res.Blocked != 1 || res.Failed != 1 || res.Skipped != 1 {
+	if res.Detected != 5 || res.Blocked != 1 || res.Failed != 1 || res.Skipped != 1 {
 		t.Fatalf("检测统计异常: %+v", res)
 	}
-	if n := atomic.LoadInt32(&calls); n != 5 {
-		t.Fatalf("应对 5 个出口发起探测（跳过已移除节点）: %d", n)
+	// 首轮 6 次（跳过已移除节点）+ 首轮失败的 2 个各重试 1 次。
+	if n := atomic.LoadInt32(&calls); n != 8 {
+		t.Fatalf("首轮失败的出口应各重试一次: %d", n)
 	}
 	check := func(id int64, region, reason string) {
 		t.Helper()
@@ -362,9 +370,60 @@ func TestCheckGroupRegions(t *testing.T) {
 	check(fresh.ID, "HK", "出口地区受限：香港（Anthropic 官方支持名单外）")
 	check(wasRegionBlocked.ID, "JP", "")
 	check(wasNameBlocked.ID, "JP", "")
-	check(unreachable.ID, "SG", "")
+	check(flaky.ID, "SG", "")
 	check(vanished.ID, "US", nodeVanishedReason)
 	check(taiwan.ID, "TW", "")
+	// 重试仍失败的组：计入失败、保持原状态，并在结果与日志里点名（不回显代理地址）。
+	check(dead.ID, "JP", "")
+	if res.Groups[3].Error != "" || res.Groups[6].Error == "" {
+		t.Fatalf("重试成功的组不应再报错、仍失败的组应报错: %+v", res.Groups)
+	}
+	if got := failedGroupNames(res.Groups); got != "庚" {
+		t.Fatalf("失败组名单异常: %q", got)
+	}
+}
+
+// TestRegionCheckCatchUp 覆盖后台检测的补测：首轮两次都失败的出口，隔一会儿再测能补上；
+// 一直失败时补测轮数用完即止。
+func TestRegionCheckCatchUp(t *testing.T) {
+	setupSyncTest(t)
+	origFetch := fetchExitRegion
+	t.Cleanup(func() { fetchExitRegion = origFetch })
+	var calls int32
+	fetchExitRegion = func(string) (string, error) {
+		if atomic.AddInt32(&calls, 1) <= 2 {
+			return "", errors.New("出口超时")
+		}
+		return "JP", nil
+	}
+	g := &repository.ProxyGroup{Name: "甲", ProxyURL: "socks5://127.0.0.1:1", Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+
+	// 首轮（含重试）两次都失败 → 补测一轮成功。
+	if res := runRegionChecks(2, 0); res.Detected != 1 || res.Failed != 0 {
+		t.Fatalf("补测应补上首轮失败的出口: %+v", res)
+	}
+	if n := atomic.LoadInt32(&calls); n != 3 {
+		t.Fatalf("应为首轮 2 次加补测 1 次: %d", n)
+	}
+	if got, _ := repository.ProxyGroupByID(g.ID); got.Region != "JP" {
+		t.Fatalf("补测结果应写入分组: %+v", got)
+	}
+
+	// 一直失败：每轮 2 次 × (1 + 2 轮补测)，之后停止，不会无限重试。
+	atomic.StoreInt32(&calls, 0)
+	fetchExitRegion = func(string) (string, error) {
+		atomic.AddInt32(&calls, 1)
+		return "", errors.New("出口超时")
+	}
+	if res := runRegionChecks(2, 0); res.Failed != 1 {
+		t.Fatalf("一直失败应计为失败: %+v", res)
+	}
+	if n := atomic.LoadInt32(&calls); n != 6 {
+		t.Fatalf("补测轮数用完即止: %d", n)
+	}
 }
 
 func TestCheckGroupRegionsNoGroups(t *testing.T) {
