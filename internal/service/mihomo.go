@@ -254,6 +254,12 @@ func MihomoConfigPath() string {
 	return filepath.Join(config.DataDir(), "mihomo", "config.yaml")
 }
 
+// MihomoConfigExists 判断此前是否同步过订阅（已生成 mihomo 配置）。
+func MihomoConfigExists() bool {
+	_, err := os.Stat(MihomoConfigPath())
+	return err == nil
+}
+
 // WriteMihomoConfig 生成并落盘 mihomo 配置文件（含节点凭证，仅属主可读）。
 func WriteMihomoConfig(nodes []MihomoNode) error {
 	dir := filepath.Dir(MihomoConfigPath())
