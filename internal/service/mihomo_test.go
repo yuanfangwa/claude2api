@@ -7,69 +7,104 @@ import (
 
 	"claude2api/internal/config"
 	"claude2api/internal/repository"
+
+	"gopkg.in/yaml.v3"
 )
 
 const sampleSubscription = `proxies:
-  - name: 香港 01
+  - name: " 香港 01 "
     type: ss
     server: 1.2.3.4
     port: 8388
+    cipher: aes-128-gcm
+    password: node-secret
   - name: 日本 02
     type: vmess
     server: 5.6.7.8
     port: 443
+    tls: true
   - name: 美国 03
     type: trojan
     server: 9.8.7.6
     port: 443
+  - type: ss
+    server: no-name
 proxy-groups: []
 `
 
 func TestParseClashSubscription(t *testing.T) {
-	names, err := ParseClashSubscription([]byte(sampleSubscription))
+	nodes, err := ParseClashSubscription([]byte(sampleSubscription))
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
-	if len(names) != 3 || names[0] != "香港 01" || names[2] != "美国 03" {
-		t.Fatalf("节点提取异常: %v", names)
+	if len(nodes) != 3 || nodes[0].Name != "香港 01" || nodes[2].Name != "美国 03" {
+		t.Fatalf("节点提取异常（应去空白并跳过无名节点）: %+v", nodes)
+	}
+	// 节点的原始定义必须完整保留，才能原样写入 mihomo 配置。
+	if nodes[0].Def["server"] != "1.2.3.4" || nodes[0].Def["password"] != "node-secret" || nodes[0].Def["name"] != "香港 01" {
+		t.Fatalf("节点定义未完整保留: %+v", nodes[0].Def)
+	}
+	if nodes[1].Def["tls"] != true || nodes[1].Def["port"] != 443 {
+		t.Fatalf("节点定义类型未保留: %+v", nodes[1].Def)
 	}
 
-	// 空 proxies：报错（订阅无效）。
-	if _, err := ParseClashSubscription([]byte("proxies: []\n")); err == nil {
-		t.Fatal("空订阅应报错")
-	}
-	// 坏 yaml：报错。
-	if _, err := ParseClashSubscription([]byte("not: [valid")); err == nil {
-		t.Fatal("坏 yaml 应报错")
-	}
-	// 缺 proxies 字段：报错。
-	if _, err := ParseClashSubscription([]byte("port: 7890\n")); err == nil {
-		t.Fatal("缺 proxies 应报错")
+	for name, data := range map[string]string{
+		"空 proxies": "proxies: []\n",
+		"坏 yaml":    "not: [valid",
+		"缺 proxies": "port: 7890\n",
+		"节点全无名":     "proxies:\n  - {type: ss, server: a}\n",
+	} {
+		if _, err := ParseClashSubscription([]byte(data)); err == nil {
+			t.Errorf("%s 应报错", name)
+		}
 	}
 }
 
 func TestGenerateMihomoConfig(t *testing.T) {
-	conf := string(GenerateMihomoConfig([]string{"香港 01", "日本 02"}, 40001, "https://sub.example.com/token"))
-	// provider 段。
-	if !strings.Contains(conf, "type: http") || !strings.Contains(conf, "https://sub.example.com/token") {
-		t.Fatalf("缺少 provider 订阅段:\n%s", conf)
+	parsed, err := ParseClashSubscription([]byte(sampleSubscription))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// 拉订阅的 UA 与后端一致（机场按 UA 下发格式）。
-	if !strings.Contains(conf, "User-Agent:") || !strings.Contains(conf, subscriptionUserAgent) {
-		t.Fatalf("provider 应带订阅 UA:\n%s", conf)
+	conf := string(GenerateMihomoConfig(PlanMihomoNodes(parsed, 40001, nil)))
+
+	// 节点定义内联：每节点一个端口，按序递增，绑定 127.0.0.1，listener 以节点名引用。
+	if !strings.Contains(conf, "server: 1.2.3.4") || !strings.Contains(conf, "port: 8388") {
+		t.Fatalf("节点定义未内联:\n%s", conf)
 	}
-	// 每节点一个端口，按序递增，绑定 127.0.0.1。
-	if !strings.Contains(conf, "port: 40001") || !strings.Contains(conf, "port: 40002") {
+	if !strings.Contains(conf, "port: 40001") || !strings.Contains(conf, "port: 40002") || !strings.Contains(conf, "port: 40003") {
 		t.Fatalf("端口未按序生成:\n%s", conf)
 	}
-	if strings.Count(conf, "listen: 127.0.0.1") != 2 {
+	if strings.Count(conf, "listen: 127.0.0.1") != 3 {
 		t.Fatalf("listener 应绑定 127.0.0.1:\n%s", conf)
 	}
-	if !strings.Contains(conf, "proxy: 香港 01") || !strings.Contains(conf, "proxy: 日本 02") {
-		t.Fatalf("listener 未绑定节点:\n%s", conf)
+	// 回归：listener 引用的节点必须在配置内存在，否则 mihomo 报 "proxy xxx not found"。
+	var roundTrip struct {
+		Proxies []struct {
+			Name string `yaml:"name"`
+		} `yaml:"proxies"`
+		Listeners []struct {
+			Proxy string `yaml:"proxy"`
+		} `yaml:"listeners"`
 	}
-	if strings.Contains(conf, "{sid}") {
-		t.Fatal("配置不应含未替换占位符")
+	if err := yaml.Unmarshal([]byte(conf), &roundTrip); err != nil {
+		t.Fatalf("生成的配置不是合法 yaml: %v", err)
+	}
+	defined := map[string]bool{}
+	for _, p := range roundTrip.Proxies {
+		defined[p.Name] = true
+	}
+	if len(roundTrip.Listeners) != 3 {
+		t.Fatalf("应有三条 listener: %+v", roundTrip.Listeners)
+	}
+	for _, l := range roundTrip.Listeners {
+		if !defined[l.Proxy] {
+			t.Fatalf("listener 引用的节点 %q 未内联定义:\n%s", l.Proxy, conf)
+		}
+	}
+	// 回归：不得使用 proxy-provider——节点被机场改名/下线后策略组为空会回落 DIRECT，
+	// 把服务器真实出口暴露给上游。
+	if strings.Contains(conf, "proxy-providers") || strings.Contains(conf, "DIRECT") {
+		t.Fatalf("不应依赖 provider 或出现直连:\n%s", conf)
 	}
 }
 
@@ -88,4 +123,13 @@ func setupSyncTest(t *testing.T) {
 			t.Error(err)
 		}
 	})
+}
+
+// planNames 把节点名包装成带最小定义的订阅节点并分配端口（测试用）。
+func planNames(names []string, portStart int, blockedKeywords []string) []MihomoNode {
+	nodes := make([]ClashNode, 0, len(names))
+	for _, name := range names {
+		nodes = append(nodes, ClashNode{Name: name, Def: map[string]any{"name": name, "type": "http", "server": "127.0.0.1", "port": 9}})
+	}
+	return PlanMihomoNodes(nodes, portStart, blockedKeywords)
 }

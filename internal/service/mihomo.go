@@ -34,44 +34,37 @@ func IsManagedGroup(note string) bool {
 // subscriptionMaxBytes 限制订阅响应大小，防止异常源撑爆内存。
 const subscriptionMaxBytes = 5 << 20
 
-// ParseClashSubscription 解析 clash 格式订阅，提取节点名列表（保序）。
-func ParseClashSubscription(data []byte) ([]string, error) {
+// ClashNode 是 clash 订阅中的一个节点：名称加原始定义。
+// Def 原样保留节点的 server/port/密码等字段，直接写入 mihomo 配置；含敏感信息，
+// 不得出现在日志或接口响应里。
+type ClashNode struct {
+	Name string
+	Def  map[string]any
+}
+
+// ParseClashSubscription 解析 clash 格式订阅，提取节点列表（保序）。
+func ParseClashSubscription(data []byte) ([]ClashNode, error) {
 	var sub struct {
-		Proxies []struct {
-			Name string `yaml:"name"`
-		} `yaml:"proxies"`
+		Proxies []map[string]any `yaml:"proxies"`
 	}
 	if err := yaml.Unmarshal(data, &sub); err != nil {
 		return nil, fmt.Errorf("订阅不是有效的 clash 格式: %w", err)
 	}
-	if len(sub.Proxies) == 0 {
-		return nil, errors.New("订阅中没有节点（proxies 为空），请使用机场的 clash 订阅链接")
-	}
-	names := make([]string, 0, len(sub.Proxies))
-	for _, p := range sub.Proxies {
-		if strings.TrimSpace(p.Name) != "" {
-			names = append(names, strings.TrimSpace(p.Name))
+	nodes := make([]ClashNode, 0, len(sub.Proxies))
+	for _, def := range sub.Proxies {
+		name, _ := def["name"].(string)
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
 		}
+		// listener 以名称引用节点，配置内的名称统一用去空白后的值。
+		def["name"] = name
+		nodes = append(nodes, ClashNode{Name: name, Def: def})
 	}
-	if len(names) == 0 {
-		return nil, errors.New("订阅节点名全部为空")
+	if len(nodes) == 0 {
+		return nil, errors.New("订阅中没有可用节点（proxies 为空或节点缺名称），请使用机场的 clash 订阅链接")
 	}
-	return names, nil
-}
-
-type mihomoHealthCheck struct {
-	Enable   bool   `yaml:"enable"`
-	URL      string `yaml:"url"`
-	Interval int    `yaml:"interval"`
-}
-
-type mihomoProvider struct {
-	Type        string              `yaml:"type"`
-	URL         string              `yaml:"url"`
-	Interval    int                 `yaml:"interval"`
-	Path        string              `yaml:"path"`
-	Header      map[string][]string `yaml:"header"`
-	HealthCheck mihomoHealthCheck   `yaml:"health-check"`
+	return nodes, nil
 }
 
 type mihomoListener struct {
@@ -84,48 +77,35 @@ type mihomoListener struct {
 }
 
 type mihomoConfig struct {
-	Mode           string                    `yaml:"mode"`
-	LogLevel       string                    `yaml:"log-level"`
-	IPv6           bool                      `yaml:"ipv6"`
-	ProxyProviders map[string]mihomoProvider `yaml:"proxy-providers"`
-	Listeners      []mihomoListener          `yaml:"listeners"`
+	Mode      string           `yaml:"mode"`
+	LogLevel  string           `yaml:"log-level"`
+	IPv6      bool             `yaml:"ipv6"`
+	Proxies   []map[string]any `yaml:"proxies"`
+	Listeners []mihomoListener `yaml:"listeners"`
 }
 
-// GenerateMihomoConfig 生成内置 mihomo 的配置：每节点一个 127.0.0.1 socks 端口。
-func GenerateMihomoConfig(nodeNames []string, portStart int, subscriptionURL string) []byte {
-	conf := mihomoConfig{
-		Mode:     "rule",
-		LogLevel: "info",
-		IPv6:     false,
-		ProxyProviders: map[string]mihomoProvider{
-			"airport": {
-				Type:     "http",
-				URL:      subscriptionURL,
-				Interval: 86400,
-				Path:     "./providers/airport.yaml",
-				// 拉订阅的 UA 与后端一致：机场按 UA 下发格式，默认 UA 可能被 403。
-				Header: map[string][]string{"User-Agent": {subscriptionUserAgent}},
-				HealthCheck: mihomoHealthCheck{
-					Enable:   true,
-					URL:      "https://www.gstatic.com/generate_204",
-					Interval: 600,
-				},
-			},
-		},
-	}
-	for i, name := range nodeNames {
+// GenerateMihomoConfig 生成内置 mihomo 的配置：节点定义内联，每节点一个 127.0.0.1 socks 端口。
+//
+// 节点内联而不用 proxy-provider，原因有二：listener 的 proxy 只能引用配置内的代理/策略组，
+// 引用不到 provider 里的节点（实测报 "proxy xxx not found"）；更关键的是内联能做到
+// "失败即断"——若改用 provider 加策略组，节点被机场改名或下线后策略组为空，mihomo 会
+// 回落到 DIRECT，把服务器的真实出口暴露给上游。代价是节点定义只在"同步订阅"时更新。
+func GenerateMihomoConfig(nodes []MihomoNode) []byte {
+	conf := mihomoConfig{Mode: "rule", LogLevel: "info", IPv6: false}
+	for _, node := range nodes {
+		conf.Proxies = append(conf.Proxies, node.Def)
 		conf.Listeners = append(conf.Listeners, mihomoListener{
-			Name:   fmt.Sprintf("in-%d", i+1),
+			Name:   "in-" + strconv.Itoa(node.Port),
 			Type:   "socks",
-			Port:   portStart + i,
+			Port:   node.Port,
 			Listen: "127.0.0.1",
-			Proxy:  name,
+			Proxy:  node.Name,
 		})
 	}
 	out, err := yaml.Marshal(&conf)
 	if err != nil {
-		// 结构体 marshal 理论上不会失败；兜底返回最小可用配置。
-		slog.Error("[mihomo] 配置序列化失败", "err", err)
+		// 节点定义来自 yaml 解析，marshal 失败属异常；不输出节点内容以免泄漏凭证。
+		slog.Error("[mihomo] 配置序列化失败")
 		return []byte("mode: rule\nlog-level: info\n")
 	}
 	return out
@@ -274,13 +254,13 @@ func MihomoConfigPath() string {
 	return filepath.Join(config.DataDir(), "mihomo", "config.yaml")
 }
 
-// WriteMihomoConfig 生成并落盘 mihomo 配置文件。
-func WriteMihomoConfig(nodeNames []string, portStart int, subscriptionURL string) error {
+// WriteMihomoConfig 生成并落盘 mihomo 配置文件（含节点凭证，仅属主可读）。
+func WriteMihomoConfig(nodes []MihomoNode) error {
 	dir := filepath.Dir(MihomoConfigPath())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("创建 mihomo 目录失败: %w", err)
 	}
-	return os.WriteFile(MihomoConfigPath(), GenerateMihomoConfig(nodeNames, portStart, subscriptionURL), 0o600)
+	return os.WriteFile(MihomoConfigPath(), GenerateMihomoConfig(nodes), 0o600)
 }
 
 // RestartMihomo 重启内置 mihomo（配置变更后必须重启才能生效）。

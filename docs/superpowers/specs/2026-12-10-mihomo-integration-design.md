@@ -30,8 +30,8 @@
 ## 设计决策
 
 1. **进程模型**：mihomo 是 claude2api 的子进程（`exec.CommandContext`），配置文件由应用生成到数据目录 `mihomo/config.yaml`。应用退出时随容器结束（restart: unless-stopped 由 compose 兜底）。
-2. **订阅解析**：应用用 Go yaml 解析订阅中的 `proxies[].name` 生成 listeners；mihomo 侧同时配置 `proxy-provider`（type: http, interval 定时拉新）保证节点定义持续更新。listeners 数量 = 同步时刻节点数。
-3. **端口规划**：`socks` listener 绑 `127.0.0.1`，端口从配置的起始值（默认 40001）按节点顺序递增。容器内自用，不对外暴露。
+2. **订阅解析与节点内联**：应用解析订阅中完整的 `proxies:` 定义，**原样内联**进生成的 mihomo 配置，每个节点对应一个 listener。不用 proxy-provider：listener 的 `proxy` 只能引用配置内的代理/策略组，引用不到 provider 节点（实测报 `proxy xxx not found`）；且若用 provider 加策略组，节点被机场改名或下线后策略组为空，mihomo 会回落 DIRECT，把服务器真实出口暴露给上游。内联能做到"失败即断"。代价：节点定义只在"同步订阅"时更新，机场改了服务器地址需重新同步。
+3. **端口规划**：`socks` listener 绑 `127.0.0.1`（字段是 `listen`，`bind-address` 不生效），端口从配置的起始值（默认 40001）按节点顺序递增。容器内自用，不对外暴露。
 4. **组同步幂等**：同步时先取全部现有组，按 note 前缀 `mihomo:` 匹配；执行"更新/新建/标记受限"三类操作，幂等可重复执行。同步**不动用户的启用开关**。
 5. **健康检测**：对"启用且未受限"组的 `host:port` 做 1.5s 超时 TCP dial（GET /api/proxy-groups 返回 `alive` 字段），前端红绿点展示；mihomo 进程状态单独接口。
 6. **设置存储**：沿用 config.yaml 体系（Settings 加 `subscription_url`、`mihomo_port_start`、`mihomo_enabled`），热更路径与现有字段一致；订阅 URL 在 GET /api/config 中脱敏。`mihomo_enabled` **默认开启**——没有它节点端口不会监听（界面无此开关，曾因默认关闭导致"同步建组但端口全不通"）。

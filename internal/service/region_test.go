@@ -102,7 +102,7 @@ func TestRegionDisplayName(t *testing.T) {
 }
 
 func TestPlanMihomoNodes(t *testing.T) {
-	nodes := PlanMihomoNodes([]string{"香港 01", "日本 02", "TW-03"}, 40001, []string{"香港", "TW"})
+	nodes := planNames([]string{"香港 01", "日本 02", "TW-03"}, 40001, []string{"香港", "TW"})
 	if len(nodes) != 3 {
 		t.Fatalf("节点数异常: %+v", nodes)
 	}
@@ -118,7 +118,7 @@ func TestPlanMihomoNodes(t *testing.T) {
 
 func TestSyncMihomoGroups(t *testing.T) {
 	setupSyncTest(t)
-	nodes := PlanMihomoNodes([]string{"日本 01", "新加坡 02", "美国 03"}, 40001, []string{"香港"})
+	nodes := planNames([]string{"日本 01", "新加坡 02", "美国 03"}, 40001, []string{"香港"})
 
 	// 首次同步：3 节点建 3 组，端口按下标递增，均不受限。
 	stats, err := SyncMihomoGroups(nodes)
@@ -203,7 +203,7 @@ func TestSyncMihomoGroups(t *testing.T) {
 
 func TestSyncMihomoGroupsNameBlocked(t *testing.T) {
 	setupSyncTest(t)
-	nodes := PlanMihomoNodes([]string{"香港 01", "日本 02"}, 40001, []string{"香港", "HK"})
+	nodes := planNames([]string{"香港 01", "日本 02"}, 40001, []string{"香港", "HK"})
 
 	// 名称命中：组照常建立（可见）但标记受限；启用开关不动。
 	stats, err := SyncMihomoGroups(nodes)
@@ -255,7 +255,7 @@ func TestSyncMihomoGroupsNameBlocked(t *testing.T) {
 func TestSyncKeepsRegionBlockForUnflaggedName(t *testing.T) {
 	setupSyncTest(t)
 	// 节点名不含任何关键词，但实测出口在官方名单外：同步不得清除实测受限。
-	nodes := PlanMihomoNodes([]string{"mystic-01"}, 40001, []string{"香港"})
+	nodes := planNames([]string{"mystic-01"}, 40001, []string{"香港"})
 	if stats, err := SyncMihomoGroups(nodes); err != nil || stats.Created != 1 {
 		t.Fatalf("首次同步异常: %+v err=%v", stats, err)
 	}
@@ -280,7 +280,7 @@ func TestSyncMihomoGroupsNameConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stats, err := SyncMihomoGroups(PlanMihomoNodes([]string{"香港 01"}, 40001, nil))
+	stats, err := SyncMihomoGroups(planNames([]string{"香港 01"}, 40001, nil))
 	if err != nil {
 		t.Fatalf("同步失败: %v", err)
 	}

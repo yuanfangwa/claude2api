@@ -170,21 +170,28 @@ func nameTokens(s string) []string {
 	return tokens
 }
 
-// MihomoNode 是订阅节点及其端口分配；Blocked 非空表示节点名命中禁用地区（值为命中关键词）。
+// MihomoNode 是订阅节点及其端口分配。Blocked 非空表示节点名命中禁用地区（值为命中关键词）；
+// Def 是节点的原始定义，仅用于生成 mihomo 配置，不经接口输出（含节点凭证）。
 type MihomoNode struct {
-	Name    string `json:"name"`
-	Port    int    `json:"port"`
-	Blocked string `json:"blocked,omitempty"`
+	Name    string         `json:"name"`
+	Port    int            `json:"port"`
+	Blocked string         `json:"blocked,omitempty"`
+	Def     map[string]any `json:"-"`
 }
 
 // PlanMihomoNodes 按订阅顺序分配端口（第 i 个节点用 portStart+i），并做节点名初筛。
 // 端口按原始下标分配：受限节点不会让其后节点的端口位移。
-func PlanMihomoNodes(names []string, portStart int, blockedKeywords []string) []MihomoNode {
-	nodes := make([]MihomoNode, 0, len(names))
-	for i, name := range names {
-		nodes = append(nodes, MihomoNode{Name: name, Port: portStart + i, Blocked: MatchRegionKeyword(name, blockedKeywords)})
+func PlanMihomoNodes(nodes []ClashNode, portStart int, blockedKeywords []string) []MihomoNode {
+	planned := make([]MihomoNode, 0, len(nodes))
+	for i, node := range nodes {
+		planned = append(planned, MihomoNode{
+			Name:    node.Name,
+			Port:    portStart + i,
+			Blocked: MatchRegionKeyword(node.Name, blockedKeywords),
+			Def:     node.Def,
+		})
 	}
-	return nodes
+	return planned
 }
 
 // RegionInfo 是单个分组的地区检测结果。

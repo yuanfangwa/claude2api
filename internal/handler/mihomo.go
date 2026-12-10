@@ -38,12 +38,12 @@ func AdminMihomoSync(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := service.WriteMihomoConfig(nodes, cfg.MihomoPortStart, cfg.SubscriptionURL); err != nil {
+	// 节点名初筛 + 分组同步；真实出口地区在 mihomo 拉起后由地区检测确定。
+	planned := service.PlanMihomoNodes(nodes, cfg.MihomoPortStart, config.BlockedRegionList())
+	if err := service.WriteMihomoConfig(planned); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	// 节点名初筛 + 分组同步；真实出口地区在 mihomo 拉起后由地区检测确定。
-	planned := service.PlanMihomoNodes(nodes, cfg.MihomoPortStart, config.BlockedRegionList())
 	stats, err := service.SyncMihomoGroups(planned)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
