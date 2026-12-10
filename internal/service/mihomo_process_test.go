@@ -70,6 +70,40 @@ func TestValidateMihomoNodes(t *testing.T) {
 	}
 }
 
+// TestValidateMihomoNodesLive 用真实 mihomo 二进制验证应用前校验（重名加后缀、不支持的
+// 类型被剔除）。默认跳过，需要显式指定二进制才运行：
+//
+//	MIHOMO_LIVE_BIN=/usr/bin/mihomo go test ./internal/service/ -run TestValidateMihomoNodesLive -v
+func TestValidateMihomoNodesLive(t *testing.T) {
+	bin := os.Getenv("MIHOMO_LIVE_BIN")
+	if bin == "" {
+		t.Skip("未设置 MIHOMO_LIVE_BIN，跳过真实 mihomo 校验")
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	setupSyncTest(t)
+
+	parsed, err := ParseClashSubscription([]byte(`proxies:
+  - {name: 台湾 01, type: http, server: 127.0.0.1, port: 10808}
+  - {name: 台湾 01, type: http, server: 127.0.0.1, port: 10808}
+  - {name: 坏节点, type: unknownproto, server: 1.2.3.4, port: 443}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 重名节点在解析阶段已加后缀；不支持的类型由 mihomo 校验时剔除，其余节点保留。
+	kept, dropped, err := ValidateMihomoNodes(PlanMihomoNodes(parsed, 40001, nil))
+	if err != nil || len(kept) != 2 || !slices.Equal(dropped, []string{"坏节点"}) {
+		t.Fatalf("真实 mihomo 校验结果异常: kept=%+v dropped=%v err=%v", kept, dropped, err)
+	}
+	if kept[0].Name != "台湾 01" || kept[1].Name != "台湾 01 (2)" || kept[1].Port != 40002 {
+		t.Fatalf("重名节点应加后缀且端口不位移: %+v", kept)
+	}
+	bad := PlanMihomoNodes(parsed, 40001, nil)[2:]
+	if _, _, err = ValidateMihomoNodes(bad); err == nil {
+		t.Fatal("只有不可加载的节点时应报错")
+	}
+}
+
 func TestEnsureMihomoRunning(t *testing.T) {
 	setupSyncTest(t)
 	StopMihomo()

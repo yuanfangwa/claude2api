@@ -59,10 +59,11 @@ func ValidateMihomoNodes(nodes []MihomoNode) (kept []MihomoNode, dropped []strin
 	if err != nil {
 		return nil, nil, errors.New("容器内未找到 mihomo 二进制")
 	}
-	if err := mihomoTestConfig(bin, GenerateMihomoConfig(nodes)); err == nil {
+	if wholeErr := mihomoTestConfig(bin, GenerateMihomoConfig(nodes)); wholeErr != nil {
+		slog.Warn("[mihomo] 整份配置未通过校验，逐节点定位", "err", wholeErr)
+	} else {
 		return nodes, nil, nil
 	}
-	slog.Warn("[mihomo] 整份配置未通过校验，逐节点定位", "err", err)
 	kept = make([]MihomoNode, 0, len(nodes))
 	for _, node := range nodes {
 		if err := mihomoTestConfig(bin, GenerateMihomoConfig([]MihomoNode{node})); err != nil {
