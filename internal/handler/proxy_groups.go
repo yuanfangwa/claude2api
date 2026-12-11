@@ -146,66 +146,47 @@ func AdminDeleteProxyGroup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func AdminDistributeProxyGroups(c *gin.Context) {
-	var body struct {
-		MaxPerGroup int `json:"max_per_group"`
+// distributeRequest 是均分的公共参数：上限、模式（rebalance=全部重新均衡）与排除的分组。
+type distributeRequest struct {
+	MaxPerGroup int     `json:"max_per_group"`
+	Rebalance   bool    `json:"rebalance"`
+	Exclude     []int64 `json:"exclude"`
+}
+
+func (r *distributeRequest) validate() error {
+	if r.MaxPerGroup < 1 || r.MaxPerGroup > maxDistributePerGroup {
+		return errors.New("每组上限需在 1-50 之间")
 	}
+	return nil
+}
+
+// AdminDistributePreview 计算均分预案（先看后做，无任何写入）。
+func AdminDistributePreview(c *gin.Context) {
+	var body distributeRequest
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
 		return
 	}
-	if body.MaxPerGroup < 1 || body.MaxPerGroup > maxDistributePerGroup {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "每组上限需在 1-50 之间"})
+	if err := body.validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	c.JSON(http.StatusOK, service.PreviewDistribute(body.MaxPerGroup, body.Rebalance, body.Exclude))
+}
 
-	// 仅"启用且未受限"的组参与；按 ID 升序轮询分配，容量为上限减去组内现有总数。
-	enabled := make([]repository.ProxyGroup, 0)
-	for _, g := range repository.ListProxyGroups() {
-		if g.Enabled && g.BlockedReason == "" {
-			enabled = append(enabled, g)
-		}
+// AdminDistributeProxyGroups 执行均分：按与预览相同的算法落地，返回实际执行的预案。
+func AdminDistributeProxyGroups(c *gin.Context) {
+	var body distributeRequest
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
 	}
-	counts := repository.CountAccountsByGroup()
-	capacity := make([]int, len(enabled))
-	for i, g := range enabled {
-		capacity[i] = body.MaxPerGroup - counts[g.ID]
-		if capacity[i] < 0 {
-			capacity[i] = 0
-		}
+	if err := body.validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
-
-	unassigned := make([]string, 0)
-	assigned := make([]int, len(enabled))
-	idx := 0
-	for _, acct := range repository.LoadAccounts() {
-		if acct.ProxyGroupID != 0 {
-			continue
-		}
-		placed := false
-		for step := 0; step < len(enabled); step++ {
-			i := (idx + step) % len(enabled)
-			if capacity[i] > 0 {
-				if repository.UpdateAccount(acct.Email, func(a *repository.Account) { a.ProxyGroupID = enabled[i].ID }) {
-					assigned[i]++
-					capacity[i]--
-					idx = (i + 1) % len(enabled)
-				}
-				placed = true
-				break
-			}
-		}
-		if !placed {
-			unassigned = append(unassigned, acct.Email)
-		}
-	}
-
-	out := make([]gin.H, 0, len(enabled))
-	for i, g := range enabled {
-		out = append(out, gin.H{"id": g.ID, "name": g.Name, "existing": counts[g.ID], "assigned": assigned[i]})
-	}
-	slog.Info("[代理分组] 一键均分完成", "max_per_group", body.MaxPerGroup, "groups", len(enabled), "unassigned", len(unassigned))
-	c.JSON(http.StatusOK, gin.H{"groups": out, "unassigned": unassigned})
+	plan := service.ApplyDistribute(body.MaxPerGroup, body.Rebalance, body.Exclude)
+	c.JSON(http.StatusOK, plan)
 }
 
 func AdminUpdateAccountProxy(c *gin.Context) {

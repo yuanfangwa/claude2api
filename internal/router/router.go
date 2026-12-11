@@ -44,6 +44,7 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/proxy-groups/update", handler.AdminUpdateProxyGroup)
 	admin.POST("/proxy-groups/delete", handler.AdminDeleteProxyGroup)
 	admin.POST("/proxy-groups/distribute", handler.AdminDistributeProxyGroups)
+	admin.POST("/proxy-groups/distribute/preview", handler.AdminDistributePreview)
 	admin.POST("/proxy-groups/check-region", handler.AdminCheckProxyGroupRegions)
 	admin.POST("/accounts/update", handler.AdminUpdateAccountProxy)
 

@@ -38,6 +38,7 @@ func setupGroupTest(t *testing.T) *gin.Engine {
 	r.POST("/api/proxy-groups/update", AdminUpdateProxyGroup)
 	r.POST("/api/proxy-groups/delete", AdminDeleteProxyGroup)
 	r.POST("/api/proxy-groups/distribute", AdminDistributeProxyGroups)
+	r.POST("/api/proxy-groups/distribute/preview", AdminDistributePreview)
 	r.POST("/api/proxy-groups/check-region", AdminCheckProxyGroupRegions)
 	r.POST("/api/accounts/update", AdminUpdateAccountProxy)
 	return r
@@ -179,24 +180,41 @@ func TestDistribute(t *testing.T) {
 		}
 	}
 
-	// N=1：每组 1 个，剩 1 个未分。
-	code, body := postJSON(t, r, "/api/proxy-groups/distribute", map[string]any{"max_per_group": 1})
+	// 预览（N=1）：每组 1 个、剩 1 个回全局代理；预览不写库。
+	code, body := postJSON(t, r, "/api/proxy-groups/distribute/preview", map[string]any{"max_per_group": 1})
+	if code != http.StatusOK {
+		t.Fatalf("预览应 200: %d %s", code, body)
+	}
+	var plan service.DistributePlan
+	if err := json.Unmarshal(body, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Mode != "fill" || len(plan.Groups) != 2 || len(plan.Leftover) != 1 {
+		t.Fatalf("N=1 预览预案异常: %+v", plan)
+	}
+	for _, g := range plan.Groups {
+		if g.After != 1 || len(g.Incoming) != 1 {
+			t.Fatalf("每组应各得 1 个: %+v", g)
+		}
+	}
+	if len(repository.AccountsInGroup(g1.ID)) != 0 {
+		t.Fatal("预览不应写库")
+	}
+
+	// 执行（N=1）：库状态与预案一致。
+	code, body = postJSON(t, r, "/api/proxy-groups/distribute", map[string]any{"max_per_group": 1})
 	if code != http.StatusOK {
 		t.Fatalf("均分应 200: %d %s", code, body)
 	}
-	var res struct {
-		Groups []struct {
-			ID       int64 `json:"id"`
-			Existing int   `json:"existing"`
-			Assigned int   `json:"assigned"`
-		} `json:"groups"`
-		Unassigned []string `json:"unassigned"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
+	plan = service.DistributePlan{}
+	if err := json.Unmarshal(body, &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Groups) != 2 || res.Groups[0].Assigned != 1 || res.Groups[1].Assigned != 1 || len(res.Unassigned) != 1 {
-		t.Fatalf("N=1 分配结果异常: %+v", res)
+	if len(plan.Groups) != 2 || len(plan.Leftover) != 1 {
+		t.Fatalf("N=1 执行结果异常: %+v", plan)
+	}
+	if len(repository.AccountsInGroup(g1.ID)) != 1 || len(repository.AccountsInGroup(g2.ID)) != 1 {
+		t.Fatalf("执行后每组应有 1 个账号: %d/%d", len(repository.AccountsInGroup(g1.ID)), len(repository.AccountsInGroup(g2.ID)))
 	}
 
 	// 清空绑定再全量分配：N=2 全分完（含此前未分配的那个）。
@@ -209,17 +227,17 @@ func TestDistribute(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("均分应 200: %d", code)
 	}
-	_ = json.Unmarshal(body, &res)
-	if len(res.Unassigned) != 0 {
-		t.Fatalf("N=2 应全部分配: %+v", res)
+	plan = service.DistributePlan{}
+	_ = json.Unmarshal(body, &plan)
+	if len(plan.Leftover) != 0 {
+		t.Fatalf("N=2 应全部分配: %+v", plan)
 	}
 	// 停用组不参与。
-	g, _ := repository.ProxyGroupByID(gOff.ID)
-	if len(repository.AccountsInGroup(gOff.ID)) != 0 {
-		t.Fatalf("停用组不应参与均分: %+v", g)
+	if _, ok := repository.ProxyGroupByID(gOff.ID); !ok || len(repository.AccountsInGroup(gOff.ID)) != 0 {
+		t.Fatal("停用组不应参与均分")
 	}
 
-	// 全部组停用且所有账号未分组：全部留在未分配且不报错。
+	// 全部组停用且所有账号未分组：全部留在全局代理且不报错。
 	for _, email := range []string{"a@x.com", "b@x.com", "c@x.com"} {
 		if !repository.UpdateAccount(email, func(x *repository.Account) { x.ProxyGroupID = 0 }) {
 			t.Fatal("解绑失败")
@@ -235,9 +253,10 @@ func TestDistribute(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("无启用组应仍 200: %d %s", code, body)
 	}
-	_ = json.Unmarshal(body, &res)
-	if len(res.Groups) != 0 || len(res.Unassigned) != 3 {
-		t.Fatalf("无启用组应全部未分配: %+v", res)
+	plan = service.DistributePlan{}
+	_ = json.Unmarshal(body, &plan)
+	if len(plan.Groups) != 0 || len(plan.Leftover) != 3 {
+		t.Fatalf("无启用组应全部留在全局代理: %+v", plan)
 	}
 }
 
@@ -327,18 +346,12 @@ func TestBlockedGroupExcludedFromDistributeAndBinding(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("均分应 200: %d %s", code, body)
 	}
-	var res struct {
-		Groups []struct {
-			Name     string `json:"name"`
-			Assigned int    `json:"assigned"`
-		} `json:"groups"`
-		Unassigned []string `json:"unassigned"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
+	var plan service.DistributePlan
+	if err := json.Unmarshal(body, &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Groups) != 1 || res.Groups[0].Name != "正常组" || res.Groups[0].Assigned != 3 || len(res.Unassigned) != 0 {
-		t.Fatalf("受限组不应参与均分: %+v", res)
+	if len(plan.Groups) != 1 || plan.Groups[0].Name != "正常组" || plan.Groups[0].After != 3 || len(plan.Leftover) != 0 {
+		t.Fatalf("受限组不应参与均分: %+v", plan)
 	}
 	for _, email := range []string{"a@x.com", "b@x.com", "c@x.com"} {
 		if acct := repository.AccountByEmail(email); acct.ProxyGroupID != ok.ID {
