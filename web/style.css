@@ -2092,11 +2092,11 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
 .actions-caret::before {
   content: "▾";
 }
+/* 菜单打开时由 app.js portal 到 body，position: fixed 按视口坐标定位——
+   表格滚动容器的 overflow 不再裁剪它，靠下的行也能完整展开。 */
 .actions-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 30;
+  position: fixed;
+  z-index: 500;
   min-width: 96px;
   padding: 4px;
   border: 1px solid var(--border-strong);
@@ -2125,11 +2125,6 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
 }
 .actions-item.danger:hover {
   background: #f7e9e6;
-}
-/* 末行菜单向上展开，避免溢出滚动容器 */
-tr:last-child .actions-list {
-  top: auto;
-  bottom: calc(100% + 4px);
 }
 .proxy-table { min-width: 920px; }
 .proxy-table .col-act { width: 90px; }

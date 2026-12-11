@@ -225,35 +225,85 @@ function statusBadge(status) {
 }
 
 // 表格操作下拉：渲染与开合逻辑供账号表、分组表共用（事件在各表格的委托里分发）。
+// 打开的菜单 portal 到 body 用 fixed 定位——表格滚动容器带 overflow，会把挂在单元格里的
+// 绝对定位菜单整体裁剪（靠下的行展开必然被截断）。菜单节点用 data-owner 记住来源 toggle，
+// 事件委托按 toggle 所在行分发，行为与原地渲染完全一致。
 function actionsDropdown(items) {
-  const list = items
-    .map(
-      (it) =>
-        `<button type="button" class="actions-item${it.danger ? " danger" : ""}" role="menuitem" data-action="${it.action}">${it.label}</button>`,
-    )
-    .join("");
+  // 菜单项序列化进 toggle 的 data-items。属性用单引号包裹：JSON 里的双引号由 esc 转义，
+  // 单引号在此补转义（esc 不处理），保证属性值不会提前截断。
+  const payload = esc(JSON.stringify(items.map((it) => ({ action: it.action, label: it.label, danger: !!it.danger })))).replace(/'/g, "&#39;");
   return `<div class="actions-menu">
-    <button type="button" class="btn-sm actions-toggle" aria-haspopup="menu" aria-expanded="false">操作<span class="actions-caret" aria-hidden="true"></span></button>
-    <div class="actions-list hidden" role="menu">${list}</div>
+    <button type="button" class="btn-sm actions-toggle" aria-haspopup="menu" aria-expanded="false" data-items='${payload}'>操作<span class="actions-caret" aria-hidden="true"></span></button>
   </div>`;
 }
 
 function closeAllActionsMenus() {
-  for (const list of document.querySelectorAll(".actions-list:not(.hidden)")) {
-    list.classList.add("hidden");
-    const toggle = list.parentElement.querySelector(".actions-toggle");
-    if (toggle) toggle.setAttribute("aria-expanded", "false");
+  for (const list of document.querySelectorAll(".actions-list[data-owner]")) {
+    list.remove();
   }
+  document
+    .querySelectorAll('.actions-toggle[data-owner-id]')
+    .forEach((toggle) => {
+      toggle.removeAttribute("data-owner-id");
+      toggle.setAttribute("aria-expanded", "false");
+    });
+}
+
+function openActionsMenu(toggle) {
+  closeAllActionsMenus();
+  let items;
+  try {
+    items = JSON.parse(toggle.dataset.items || "[]");
+  } catch {
+    return;
+  }
+  const list = document.createElement("div");
+  list.className = "actions-list";
+  list.setAttribute("role", "menu");
+  // 来源标记：菜单项点击时据此找回 toggle 所在行；toggle 自身也带同一编号。
+  const ownerId = String(++actionsMenuOwnerSeq);
+  list.dataset.owner = ownerId;
+  toggle.dataset.ownerId = ownerId;
+  list.innerHTML = items
+    .map(
+      (it) =>
+        `<button type="button" class="actions-item${it.danger ? " danger" : ""}" role="menuitem" data-action="${esc(it.action)}">${esc(it.label)}</button>`,
+    )
+    .join("");
+  document.body.appendChild(list);
+  positionActionsMenu(list, toggle);
+  toggle.setAttribute("aria-expanded", "true");
+  // 焦点进入菜单：键盘用户从第一项开始，Tab 在各项间移动。
+  const first = list.querySelector(".actions-item");
+  if (first) first.focus();
+}
+
+// 把 portal 菜单贴到 toggle 旁：默认向下展开，视口下方放不下则向上；水平按 toggle 右缘对齐
+// 并 clamp 在视口内。在插入 DOM 后测量，菜单尺寸不硬编码。
+function positionActionsMenu(list, toggle) {
+  const rect = toggle.getBoundingClientRect();
+  const menuRect = list.getBoundingClientRect();
+  const margin = 8;
+  const gap = 4;
+  const below = rect.bottom + gap + menuRect.height;
+  if (below <= window.innerHeight - margin) {
+    list.style.top = `${Math.round(rect.bottom + gap)}px`;
+    list.style.bottom = "";
+  } else {
+    list.style.bottom = `${Math.max(margin, Math.round(window.innerHeight - rect.top + gap))}px`;
+    list.style.top = "";
+  }
+  const left = Math.min(
+    Math.max(margin, Math.round(rect.right - menuRect.width)),
+    window.innerWidth - menuRect.width - margin,
+  );
+  list.style.left = `${Math.max(margin, left)}px`;
 }
 
 function toggleActionsMenu(toggle) {
-  const list = toggle.parentElement.querySelector(".actions-list");
-  const wasOpen = !list.classList.contains("hidden");
-  closeAllActionsMenus();
-  if (!wasOpen) {
-    list.classList.remove("hidden");
-    toggle.setAttribute("aria-expanded", "true");
-  }
+  const isOpen = toggle.getAttribute("aria-expanded") === "true";
+  if (isOpen) closeAllActionsMenus();
+  else openActionsMenu(toggle);
 }
 
 function fmtTime(t) {
@@ -310,6 +360,8 @@ function filteredAccounts() {
 }
 
 function renderTable() {
+  // 表格重渲染会移除 toggle，portal 菜单不收会变成孤儿。
+  closeAllActionsMenus();
   const body = $("#acc-body");
   const rows = filteredAccounts();
 
@@ -1262,6 +1314,8 @@ async function refreshProxiesPage() {
 }
 
 function renderProxyGroups() {
+  // 表格重渲染会移除 toggle，portal 菜单不收会变成孤儿。
+  closeAllActionsMenus();
   const body = $("#proxy-groups-body");
   if (!PROXY_GROUPS.length) {
     body.innerHTML = `<tr><td colspan="8" class="empty">暂无分组</td></tr>`;
@@ -1979,21 +2033,11 @@ $("#btn-mihomo-sync").addEventListener("click", syncMihomo);
 $("#btn-mihomo-stop").addEventListener("click", stopMihomo);
 $("#btn-blocked-regions-save").addEventListener("click", saveBlockedRegions);
 $("#btn-region-check").addEventListener("click", checkRegion);
+// toggle 的开合委托仍在各表容器；菜单项点击统一走下面的 document 级分发——
+// portal 后菜单在 body 里，表格容器收不到它的点击。
 $("#proxy-groups-body").addEventListener("click", (e) => {
   const toggle = e.target.closest(".actions-toggle");
-  if (toggle) {
-    toggleActionsMenu(toggle);
-    return;
-  }
-  const item = e.target.closest(".actions-item");
-  if (!item) return;
-  closeAllActionsMenus();
-  const tr = e.target.closest("tr[data-id]");
-  if (!tr) return;
-  if (item.dataset.action === "edit") {
-    const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
-    if (g) openProxyGroupModal(g);
-  } else if (item.dataset.action === "del") deleteProxyGroup(tr.dataset.id);
+  if (toggle) toggleActionsMenu(toggle);
 });
 $("#btn-proxy-group-save").addEventListener("click", saveProxyGroupModal);
 for (const id of ["#btn-proxy-group-cancel", "#proxy-group-edit-close"]) {
@@ -2027,7 +2071,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#key-edit-mask").classList.contains("hidden"))
     closeEditKey();
   if (e.key === "Escape") {
-    closeAllActionsMenus();
+    // 操作菜单的 Esc 关闭在下方带焦点归还的处理器里（这里再关会抢在它前面）。
     $("#import-mask").classList.add("hidden");
     $("#distribute-mask").classList.add("hidden");
     if (!$("#proxy-group-mask").classList.contains("hidden"))
@@ -2037,9 +2081,61 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// 点击下拉外部（含表格空白处）收起所有操作菜单。
+// 点击的统一处理：portal 菜单里的菜单项按 owner toggle 找回所属行分发（分组/账号各自
+// 的动作与原来完全一致）；其余任何点击（表格空白处、页面其他区域）都收起菜单。
+// 点击 toggle 与菜单本体不在这里收起——toggle 的开合由表格委托处理。
 document.addEventListener("click", (e) => {
-  if (!e.target.closest(".actions-menu")) closeAllActionsMenus();
+  const inActions = e.target.closest(".actions-menu") || e.target.closest(".actions-list");
+  if (!inActions) {
+    closeAllActionsMenus();
+    return;
+  }
+  const item = e.target.closest(".actions-item");
+  if (!item) return;
+  const list = item.closest(".actions-list");
+  const toggle = list && ownerToggleOf(list);
+  if (!toggle) return;
+  closeAllActionsMenus();
+  if (toggle.closest("#proxy-groups-body")) {
+    const tr = toggle.closest("tr[data-id]");
+    if (!tr) return;
+    if (item.dataset.action === "edit") {
+      const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
+      if (g) openProxyGroupModal(g);
+    } else if (item.dataset.action === "del") deleteProxyGroup(tr.dataset.id);
+  } else if (toggle.closest("#acc-body")) {
+    const tr = toggle.closest("tr[data-email]");
+    if (!tr) return;
+    const email = tr.dataset.email;
+    // 菜单项节点已随菜单移除，加载态传 toggle（留在行内，刷新期间可见）。
+    if (item.dataset.action === "refresh") refreshAccount(email, toggle);
+    else if (item.dataset.action === "detail") openDetail(email);
+    else if (item.dataset.action === "group-assign") openGroupAssign(email);
+    else if (item.dataset.action === "del") deleteOne(email);
+  }
+});
+
+// portal 菜单的归属与联动：菜单项通过 data-owner 找回来源 toggle，再取其所在行走
+// 各自的分发（见上方 document 级 click 处理）；滚动/resize 会移动锚点，直接关闭比
+// 跟随重定位更稳。
+function ownerToggleOf(list) {
+  const id = list.dataset.owner;
+  return id ? document.querySelector(`.actions-toggle[data-owner-id="${CSS.escape(id)}"]`) : null;
+}
+
+let actionsMenuOwnerSeq = 0;
+
+window.addEventListener("scroll", closeAllActionsMenus, true);
+window.addEventListener("resize", closeAllActionsMenus);
+
+// Escape 关闭 portal 菜单并把焦点还给 toggle（与其他弹层的 Esc 处理并列）。
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const open = document.querySelector(".actions-list[data-owner]");
+  if (!open) return;
+  const toggle = ownerToggleOf(open);
+  closeAllActionsMenus();
+  if (toggle) toggle.focus();
 });
 
 $("#status-tabs").addEventListener("click", (e) => {
@@ -2114,20 +2210,7 @@ $("#pager").addEventListener("click", (e) => {
 
 $("#acc-body").addEventListener("click", (e) => {
   const toggle = e.target.closest(".actions-toggle");
-  if (toggle) {
-    toggleActionsMenu(toggle);
-    return;
-  }
-  const item = e.target.closest(".actions-item");
-  if (!item) return;
-  closeAllActionsMenus();
-  const tr = e.target.closest("tr[data-email]");
-  if (!tr) return;
-  const email = tr.dataset.email;
-  if (item.dataset.action === "refresh") refreshAccount(email, item);
-  else if (item.dataset.action === "detail") openDetail(email);
-  else if (item.dataset.action === "group-assign") openGroupAssign(email);
-  else if (item.dataset.action === "del") deleteOne(email);
+  if (toggle) toggleActionsMenu(toggle);
 });
 
 const overview = initOverview($("#page-overview"), api, showMsg);
