@@ -1329,6 +1329,7 @@ function renderProxyGroups() {
       <td>${esc(g.name)}${g.mihomo ? ' <span class="badge mihomo">托管</span>' : ""}</td>
       <td>${groupAliveDot(g)}<span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
       <td>${groupRegionCell(g)}</td>
+      <td>${g.account_count ?? 0}</td>
       <td>${groupStatusCell(g)}</td>
       <td>${esc(groupNoteText(g))}</td>
       <td>${actionsDropdown([
