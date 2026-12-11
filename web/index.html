@@ -836,17 +836,26 @@
         </div>
         <div class="modal-body detail-body">
           <div id="distribute-form">
+            <div class="distribute-modes" role="radiogroup" aria-label="均分模式">
+              <label class="distribute-mode"><input type="radio" name="distribute-mode" value="fill" checked />只填未分组</label>
+              <label class="distribute-mode"><input type="radio" name="distribute-mode" value="rebalance" />全部重新均衡</label>
+            </div>
             <label class="field">
               每组账号上限
               <input id="distribute-max" type="number" min="1" max="50" value="4" class="inp" />
             </label>
-            <p class="cfg-hint">每个出口组最多绑定的账号数（1-50），按社区经验建议 3-5。仅分配未分组账号，且只进入启用中的分组。</p>
+            <p class="cfg-hint" id="distribute-mode-hint">只分配未分组账号，已绑定的账号一律不动。算法为最少的组优先，让各组账号数尽量接近。</p>
+            <div class="field">
+              <div class="distribute-groups-title">参与分组<span class="distribute-groups-hint">（取消勾选的组不参与；重新均衡模式下还会被清空）</span></div>
+              <div id="distribute-groups" class="distribute-groups"></div>
+            </div>
+            <div id="distribute-preview" class="hidden"></div>
           </div>
           <div id="distribute-result" class="hidden"></div>
         </div>
         <div class="modal-foot">
           <button id="btn-distribute-cancel" class="btn">关闭</button>
-          <button id="btn-distribute-run" class="btn btn-primary">开始均分</button>
+          <button id="btn-distribute-run" class="btn btn-primary">确认执行</button>
         </div>
       </div>
     </div>

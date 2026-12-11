@@ -1598,57 +1598,153 @@ async function deleteProxyGroup(id) {
   }
 }
 
-function openDistribute() {
-  $("#distribute-max").value = 4;
-  $("#distribute-result").innerHTML = "";
-  $("#distribute-result").classList.add("hidden");
+// 一键均分：先看后做。打开弹窗时按当前状态渲染参与分组勾选与分配预案（预览接口无副作用），
+// 改上限/模式/勾选即时重算；确认后才调用执行接口，执行结果与预案同一算法、同一展示。
+const DISTRIBUTE_MODE_HINTS = {
+  fill: "只分配未分组账号，已绑定的账号一律不动。算法为最少的组优先，让各组账号数尽量接近。",
+  rebalance:
+    "所有账号（含已绑定的）按最少的组优先重排：停用、受限或取消勾选的组会被清空，容量不足的账号回到全局代理。",
+};
+
+function distributeParams() {
+  const max = Number($("#distribute-max").value);
+  const mode = document.querySelector('input[name="distribute-mode"]:checked');
+  const rebalance = !!mode && mode.value === "rebalance";
+  const exclude = [...document.querySelectorAll('#distribute-groups input[type="checkbox"]:not(:checked)')].map((c) =>
+    Number(c.dataset.id),
+  );
+  return { max_per_group: max, rebalance, exclude };
+}
+
+function distributeParamsValid(p) {
+  return Number.isInteger(p.max_per_group) && p.max_per_group >= 1 && p.max_per_group <= 50;
+}
+
+function renderDistributeGroupPick() {
+  const usable = PROXY_GROUPS.filter((g) => g.enabled && !g.blocked);
+  const box = $("#distribute-groups");
+  if (!usable.length) {
+    box.innerHTML = `<span class="distribute-count">没有可参与的分组（需要启用且未受限的分组）</span>`;
+    return;
+  }
+  box.innerHTML = usable
+    .map(
+      (g) => `<label class="distribute-group"><input type="checkbox" data-id="${g.id}" checked />
+      <span>${esc(g.name)}</span>${g.region_label ? `<span class="badge">${esc(g.region_label)}</span>` : ""}
+      <span class="distribute-count">现有 ${g.account_count ?? 0}</span></label>`,
+    )
+    .join("");
+}
+
+// 渲染预案或执行结果（同一版式）：分组表格 + 将被清空的组 + 回全局代理的账号。
+function renderDistributePlan(plan, executed) {
+  const groups = plan.groups || [];
+  const cleared = plan.cleared || [];
+  const leftover = plan.leftover || [];
+  const changed = groups.reduce((n, g) => n + Math.abs(g.after - g.existing), 0) + cleared.reduce((n, g) => n + g.existing, 0);
+
+  const title = executed ? "已执行" : "分配预案";
+  let html = `<div class="distribute-plan-title">${title}</div>`;
+  if (groups.length) {
+    html += `<table class="distribute-table"><thead><tr><th>分组</th><th>现有</th><th>之后</th><th>变动</th></tr></thead><tbody>`;
+    for (const g of groups) {
+      const delta = g.after - g.existing;
+      const cls = delta > 0 ? "delta-up" : delta < 0 ? "delta-down" : "";
+      const label = g.region_label ? ` <span class="badge">${esc(g.region_label)}</span>` : "";
+      html += `<tr><td>${esc(g.name)}${label}</td><td>${g.existing}</td><td>${g.after}</td><td class="mono ${cls}">${delta > 0 ? "+" + delta : delta}</td></tr>`;
+      if (g.incoming && g.incoming.length) {
+        html += `<tr class="distribute-incoming-row"><td colspan="4">进组：${esc(g.incoming.join("、"))}</td></tr>`;
+      }
+    }
+    html += `</tbody></table>`;
+  }
+  if (cleared.length) {
+    html += `<div class="distribute-cleared">将被清空：${esc(
+      cleared.map((g) => `${g.name}（${g.existing} 个）`).join("、"),
+    )}</div>`;
+  }
+  if (leftover.length) {
+    html += `<div class="distribute-unassigned"><div class="distribute-unassigned-title">将保持在全局代理（${leftover.length} 个）</div><div class="mono">${esc(leftover.join("、"))}</div></div>`;
+  }
+  if (!changed && !leftover.length) {
+    html += `<div class="distribute-empty">没有需要调整的账号${groups.length ? "（各组都在上限内且已均衡）" : ""}</div>`;
+  }
+  return html;
+}
+
+let distributePreviewTimer = null;
+
+async function refreshDistributePreview() {
+  const p = distributeParams();
+  const box = $("#distribute-preview");
+  if (!distributeParamsValid(p)) {
+    box.innerHTML = `<div class="distribute-empty">每组上限需为 1-50 的整数</div>`;
+    box.classList.remove("hidden");
+    $("#btn-distribute-run").disabled = true;
+    return;
+  }
+  try {
+    const plan = await api("/api/proxy-groups/distribute/preview", "POST", p);
+    box.innerHTML = renderDistributePlan(plan, false);
+    box.classList.remove("hidden");
+    $("#btn-distribute-run").disabled = false;
+  } catch (e) {
+    box.innerHTML = `<div class="distribute-empty">预案计算失败: ${esc(e.message)}</div>`;
+    box.classList.remove("hidden");
+    $("#btn-distribute-run").disabled = true;
+  }
+}
+
+function scheduleDistributePreview() {
+  clearTimeout(distributePreviewTimer);
+  distributePreviewTimer = setTimeout(refreshDistributePreview, 150);
+}
+
+async function openDistribute() {
   $("#distribute-form").classList.remove("hidden");
+  $("#distribute-result").classList.add("hidden");
+  $("#distribute-result").innerHTML = "";
+  $("#distribute-max").value = 4;
+  document.querySelector('input[name="distribute-mode"][value="fill"]').checked = true;
+  $("#distribute-mode-hint").textContent = DISTRIBUTE_MODE_HINTS.fill;
+  $("#btn-distribute-run").disabled = false;
   $("#distribute-mask").classList.remove("hidden");
-  $("#distribute-max").focus();
+  // 分组勾选来自最新列表（组可能刚被同步/停用）。
+  await loadProxyGroups();
+  renderDistributeGroupPick();
+  refreshDistributePreview();
 }
 
 function closeDistribute() {
   $("#distribute-mask").classList.add("hidden");
 }
 
-function renderDistributeResult(data) {
-  const groups = data.groups || [];
-  const unassigned = data.unassigned || [];
-  const rows = groups
-    .map(
-      (g) =>
-        `<div class="distribute-row"><span class="distribute-name">${esc(g.name)}</span><span>新分 ${g.assigned} 个（原有 ${g.existing} 个）</span></div>`,
-    )
-    .join("");
-  const un = unassigned.length
-    ? `<div class="distribute-unassigned"><div class="distribute-unassigned-title">未能分配的账号</div><div class="mono">${esc(unassigned.join("、"))}</div></div>`
-    : "";
-  $("#distribute-form").classList.add("hidden");
-  const box = $("#distribute-result");
-  box.innerHTML = rows + un;
-  box.classList.remove("hidden");
-}
-
 async function runDistribute() {
-  const max = Number($("#distribute-max").value);
-  if (!Number.isInteger(max) || max < 1 || max > 50) {
+  const p = distributeParams();
+  if (!distributeParamsValid(p)) {
     return showMsg("每组上限必须是 1-50 的整数", "err");
   }
   const btn = $("#btn-distribute-run");
   btn.disabled = true;
-  btn.textContent = "均分中…";
+  btn.textContent = "执行中…";
   try {
-    const data = await api("/api/proxy-groups/distribute", "POST", { max_per_group: max });
-    renderDistributeResult(data);
-    await loadProxyGroups();
+    const plan = await api("/api/proxy-groups/distribute", "POST", p);
+    $("#distribute-form").classList.add("hidden");
+    const box = $("#distribute-result");
+    box.innerHTML = renderDistributePlan(plan, true);
+    box.classList.remove("hidden");
+    await refreshProxiesPage();
     await loadAccounts();
-    const unassigned = (data.unassigned || []).length;
-    showMsg(unassigned ? `均分完成，${unassigned} 个账号未能分配` : "均分完成", "ok");
+    const moved = (plan.groups || []).reduce((n, g) => n + (g.incoming || []).length, 0);
+    const leftover = (plan.leftover || []).length;
+    let msg = `均分完成：调整 ${moved} 个账号`;
+    if (leftover) msg += `，${leftover} 个在全局代理`;
+    showMsg(msg, "ok");
   } catch (e) {
     showMsg("均分失败: " + e.message, "err");
   } finally {
     btn.disabled = false;
-    btn.textContent = "开始均分";
+    btn.textContent = "确认执行";
   }
 }
 
@@ -2050,6 +2146,16 @@ $("#btn-distribute-run").addEventListener("click", runDistribute);
 for (const id of ["#btn-distribute-cancel", "#distribute-close"]) {
   $(id).addEventListener("click", closeDistribute);
 }
+// 模式切换更新提示语，上限/模式/参与勾选的任何变化都重算预案。
+for (const radio of document.querySelectorAll('input[name="distribute-mode"]')) {
+  radio.addEventListener("change", () => {
+    const mode = document.querySelector('input[name="distribute-mode"]:checked').value;
+    $("#distribute-mode-hint").textContent = DISTRIBUTE_MODE_HINTS[mode];
+    scheduleDistributePreview();
+  });
+}
+$("#distribute-max").addEventListener("input", scheduleDistributePreview);
+$("#distribute-groups").addEventListener("change", scheduleDistributePreview);
 $("#distribute-mask").addEventListener("click", (e) => {
   if (e.target === $("#distribute-mask")) closeDistribute();
 });
