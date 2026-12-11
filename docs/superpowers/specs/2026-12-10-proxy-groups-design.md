@@ -100,7 +100,8 @@ ALTER TABLE accounts ADD COLUMN proxy_group_id INTEGER NOT NULL DEFAULT 0;
 | `/api/proxy-groups/create` | POST | `{name, proxy_url, note, enabled}`；name 唯一校验；proxy_url 协议前缀校验（http/https/socks4/4a/5/5h，{sid} 占位符白名单） |
 | `/api/proxy-groups/update` | POST | `{id, name, proxy_url, note, enabled}`；URL 变更时批量失效组内账号缓存客户端 |
 | `/api/proxy-groups/delete` | POST | `{id}`；组内账号解绑后删组 |
-| `/api/proxy-groups/distribute` | POST | `{max_per_group}`；把未分组账号按启用组轮询均分，返回分配结果明细 |
+| `/api/proxy-groups/distribute` | POST | `{max_per_group, rebalance, exclude[]}`；执行均分，返回实际执行的预案 |
+| `/api/proxy-groups/distribute/preview` | POST | 同参数；纯计算预案（无副作用），供界面"先看后做" |
 | `/api/accounts/update` | POST | `{email, proxy_group_id}`；仅改分组，其他字段不动 |
 
 ## 管理界面
@@ -110,14 +111,14 @@ ALTER TABLE accounts ADD COLUMN proxy_group_id INTEGER NOT NULL DEFAULT 0;
 3. **账号编辑**：操作列加"改组"按钮 → 小弹窗下拉选组（含"全局（不分组）"）→ POST accounts/update。
 4. **详情弹窗**：rows 数组加"出口分组"一行。
 5. **导入弹窗**：加"默认分组"下拉（可选"不绑定"）。
-6. **一键均分**：分组管理页按钮，弹窗输入每组上限（默认 4），执行后展示分配结果（组 → 账号数）。
+6. **一键均分**（2026-12-11 重构为"先看后做"）：分组管理页按钮 → 弹窗展示**分配预案**——模式（只填未分组 / 全部重新均衡）、每组上限、参与分组勾选（默认全选；伪节点组一眼可见可排除），改任意参数即时重算；确认后执行，结果与预案同版式。算法为**最少的组优先**（平局取 ID 小，账号按 email 排序保证确定），取代旧版按组 ID 轮询（旧版会先填满已有账号的组，出现 4/1/1 的悬殊分布）。rebalance 模式重排所有账号：停用/受限/被排除的组被清空（预案的 Cleared 列出），容量不足的账号回全局代理（Leftover 列出）；fill 模式不动任何已绑定账号。执行后失效被移动账号的缓存客户端。
 7. i18n.js EXACT 表补全部新文案英文映射；`{sid}` 等 placeholder 文案经 ATTRS。
 
 ## 测试计划
 
 - 组 CRUD 与校验（名称唯一、URL 协议白名单、{sid} 白名单）repository/handler 层测试。
 - `resolveAccountProxy`：未分组回退全局、{sid} 替换稳定性（同账号同值）、凭证不泄漏。
-- 均分：0 组/未启用组/上限溢出/账号数为 0 的边界；分配确定性（同输入同结果）。
+- 均分：0 组/未启用组/上限溢出/账号数为 0 的边界；分配确定性（同输入同结果）；最少优先的均衡性（已有账号的组不再加）；rebalance 清空非参与组与容量不足回退；exclude 生效；preview 不写库。
 - 绑定持久化：导入重复 Upsert 不覆盖绑定；RefreshAccount 不冲掉绑定。
 - dispatcher：分组账号的 clientFor 收到解析代理串（现有 dispatcher_test 风格扩展）。
 
