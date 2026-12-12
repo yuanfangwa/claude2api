@@ -221,7 +221,7 @@ func TestSyncMihomoGroupsNameBlocked(t *testing.T) {
 	// 实测出口在允许地区（名称误伤）：解除名称限制，同步不再干预。
 	origFetch := fetchExitRegion
 	t.Cleanup(func() { fetchExitRegion = origFetch })
-	fetchExitRegion = func(proxyURL string) (string, error) { return "JP", nil }
+	fetchExitRegion = func(proxyURL string) (string, int64, error) { return "JP", 0, nil }
 	if res, ok := CheckGroupRegions(); !ok || res.Blocked != 0 {
 		t.Fatalf("实测放行后不应受限: %+v ok=%v", res, ok)
 	}
@@ -234,11 +234,11 @@ func TestSyncMihomoGroupsNameBlocked(t *testing.T) {
 	}
 
 	// 实测出口在禁用地区：受限，且后续同步保持（同步不得清除实测结论）。
-	fetchExitRegion = func(proxyURL string) (string, error) {
+	fetchExitRegion = func(proxyURL string) (string, int64, error) {
 		if strings.HasSuffix(proxyURL, ":40001") {
-			return "HK", nil
+			return "HK", 0, nil
 		}
-		return "JP", nil
+		return "JP", 0, nil
 	}
 	if res, ok := CheckGroupRegions(); !ok || res.Blocked != 1 {
 		t.Fatalf("实测禁用地区应受限: %+v ok=%v", res, ok)
@@ -261,7 +261,7 @@ func TestSyncKeepsRegionBlockForUnflaggedName(t *testing.T) {
 	}
 	origFetch := fetchExitRegion
 	t.Cleanup(func() { fetchExitRegion = origFetch })
-	fetchExitRegion = func(proxyURL string) (string, error) { return "VE", nil }
+	fetchExitRegion = func(proxyURL string) (string, int64, error) { return "VE", 0, nil }
 	CheckGroupRegions()
 	if stats, err := SyncMihomoGroups(nodes); err != nil || stats != (MihomoSyncStats{}) {
 		t.Fatalf("同步不应清除实测受限: %+v err=%v", stats, err)
@@ -312,23 +312,23 @@ func TestCheckGroupRegions(t *testing.T) {
 	origFetch := fetchExitRegion
 	t.Cleanup(func() { fetchExitRegion = origFetch })
 	var calls, flakyCalls int32
-	fetchExitRegion = func(proxyURL string) (string, error) {
+	fetchExitRegion = func(proxyURL string) (string, int64, error) {
 		atomic.AddInt32(&calls, 1)
 		switch proxyURL {
 		case "socks5://127.0.0.1:1":
-			return "HK", nil
+			return "HK", 0, nil
 		case "socks5://127.0.0.1:2", "socks5://127.0.0.1:3":
-			return "JP", nil
+			return "JP", 0, nil
 		case "socks5://127.0.0.1:4":
 			// 首次超时、重试成功：机场节点冷启动时的典型表现。
 			if atomic.AddInt32(&flakyCalls, 1) == 1 {
-				return "", errors.New("出口超时")
+				return "", 0, errors.New("出口超时")
 			}
-			return "SG", nil
+			return "SG", 0, nil
 		case "socks5://127.0.0.1:6":
-			return "TW", nil
+			return "TW", 0, nil
 		}
-		return "", errors.New("出口超时")
+		return "", 0, errors.New("出口超时")
 	}
 
 	make := func(name, url, region, reason string) repository.ProxyGroup {
@@ -390,11 +390,11 @@ func TestRegionCheckCatchUp(t *testing.T) {
 	origFetch := fetchExitRegion
 	t.Cleanup(func() { fetchExitRegion = origFetch })
 	var calls int32
-	fetchExitRegion = func(string) (string, error) {
+	fetchExitRegion = func(string) (string, int64, error) {
 		if atomic.AddInt32(&calls, 1) <= regionProbeAttempts {
-			return "", errors.New("出口超时")
+			return "", 0, errors.New("出口超时")
 		}
-		return "JP", nil
+		return "JP", 0, nil
 	}
 	g := &repository.ProxyGroup{Name: "甲", ProxyURL: "socks5://127.0.0.1:1", Enabled: true}
 	if err := repository.UpsertProxyGroup(g); err != nil {
@@ -414,9 +414,9 @@ func TestRegionCheckCatchUp(t *testing.T) {
 
 	// 一直失败：每轮 regionProbeAttempts 次 × (1 + 2 轮补测)，之后停止，不会无限重试。
 	atomic.StoreInt32(&calls, 0)
-	fetchExitRegion = func(string) (string, error) {
+	fetchExitRegion = func(string) (string, int64, error) {
 		atomic.AddInt32(&calls, 1)
-		return "", errors.New("出口超时")
+		return "", 0, errors.New("出口超时")
 	}
 	if res := runRegionChecks(2, 0); res.Failed != 1 {
 		t.Fatalf("一直失败应计为失败: %+v", res)
@@ -454,26 +454,30 @@ func TestProbeExitRegion(t *testing.T) {
 	regionTraceURL = "http://region.test/trace"
 	t.Cleanup(func() { regionTraceURL = origURL })
 
-	code, err := fetchExitRegion(proxy.URL)
+	code, latencyMs, err := fetchExitRegion(proxy.URL)
 	if err != nil || code != "JP" {
 		t.Fatalf("经代理实测应得到国家码: code=%q err=%v", code, err)
 	}
+	// 本地代理即时响应：耗时应被测量且是个不大的非负数。
+	if latencyMs < 0 || latencyMs > 5000 {
+		t.Fatalf("应返回整次请求的耗时（毫秒）: %d", latencyMs)
+	}
 	// 账号级占位符用固定值占位后照常探测。
 	withSid := strings.Replace(proxy.URL, "http://", "http://user-{sid}:pw@", 1)
-	if code, err = fetchExitRegion(withSid); err != nil || code != "JP" {
+	if code, _, err = fetchExitRegion(withSid); err != nil || code != "JP" {
 		t.Fatalf("含占位符的地址应照常探测: code=%q err=%v", code, err)
 	}
-	if _, err = fetchExitRegion("socks4://127.0.0.1:1"); err == nil {
+	if _, _, err = fetchExitRegion("socks4://127.0.0.1:1"); err == nil {
 		t.Fatal("不支持的协议应报错")
 	}
-	if _, err = fetchExitRegion("http://127.0.0.1:1"); err == nil {
+	if _, _, err = fetchExitRegion("http://127.0.0.1:1"); err == nil {
 		t.Fatal("不可达的出口应报错")
 	}
-	_, err = fetchExitRegion("http://secret-user:secret-pw@127.0.0.1:1")
+	_, _, err = fetchExitRegion("http://secret-user:secret-pw@127.0.0.1:1")
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("错误信息不应回显代理凭证: %v", err)
 	}
-	if _, err = fetchExitRegion("not a url"); err == nil || strings.Contains(err.Error(), "not a url") {
+	if _, _, err = fetchExitRegion("not a url"); err == nil || strings.Contains(err.Error(), "not a url") {
 		t.Fatalf("无效地址应报错且不回显: %v", err)
 	}
 }
@@ -486,12 +490,12 @@ func TestProbeExitRegionLive(t *testing.T) {
 	if proxyURL == "" {
 		t.Skip("未设置 REGION_PROBE_PROXY，跳过真实出口实测")
 	}
-	code, err := probeExitRegion(proxyURL)
+	code, latencyMs, err := probeExitRegion(proxyURL)
 	if err != nil {
 		t.Fatalf("真实出口探测失败: %v", err)
 	}
 	// 只打印协议与主机，不回显可能的凭证。
 	u, _ := url.Parse(proxyURL)
-	t.Logf("经 %s://%s 的出口国家码：%s（%s），官方支持名单内：%v，受限原因：%q",
-		u.Scheme, u.Host, code, RegionDisplayName(code), RegionSupported(code), RegionRestriction(code, config.BlockedRegionList()))
+	t.Logf("经 %s://%s 的出口国家码：%s（%s），耗时 %dms，官方支持名单内：%v，受限原因：%q",
+		u.Scheme, u.Host, code, RegionDisplayName(code), latencyMs, RegionSupported(code), RegionRestriction(code, config.BlockedRegionList()))
 }

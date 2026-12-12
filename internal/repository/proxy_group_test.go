@@ -226,6 +226,49 @@ func TestUpsertProxyGroupPreservesSystemFields(t *testing.T) {
 	}
 }
 
+func TestUpsertProxyGroupClearsProbeFieldsWhenProxyChanges(t *testing.T) {
+	setupTestDB(t)
+
+	g := &ProxyGroup{Name: "换线组", ProxyURL: "socks5://1.1.1.1:1", Enabled: true}
+	if err := UpsertProxyGroup(g); err != nil {
+		t.Fatalf("建组失败: %v", err)
+	}
+	if !UpdateProxyGroup(g.ID, func(x *ProxyGroup) {
+		x.Region = "HK"
+		x.BlockedReason = "出口地区受限：HK"
+		x.ProbeOK = true
+		x.ProbeLatencyMs = 1200
+		x.ProbeAt = "2026-12-12T00:00:00Z"
+	}) {
+		t.Fatal("写入探测字段失败")
+	}
+
+	// 只改备注：代理没换，探测结论仍然有效，必须保留。
+	if err := UpsertProxyGroup(&ProxyGroup{ID: g.ID, Name: "换线组", ProxyURL: "socks5://1.1.1.1:1", Enabled: true, Note: "只改备注"}); err != nil {
+		t.Fatalf("编辑失败: %v", err)
+	}
+	got, _ := ProxyGroupByID(g.ID)
+	if got.Region != "HK" || got.BlockedReason == "" || !got.ProbeOK || got.ProbeLatencyMs != 1200 || got.ProbeAt == "" {
+		t.Fatalf("代理未变时不应清掉探测结果: %+v", got)
+	}
+
+	// 换了代理地址：连通性描述的是旧地址，对新地址没有意义，回到"未知"。
+	// 但地区与受限必须保留——清掉等于把未经检测的出口直接放进调度；受限只能靠实测解除。
+	if err := UpsertProxyGroup(&ProxyGroup{ID: g.ID, Name: "换线组", ProxyURL: "socks5://9.9.9.9:9", Enabled: true}); err != nil {
+		t.Fatalf("编辑失败: %v", err)
+	}
+	got, _ = ProxyGroupByID(g.ID)
+	if got.Region != "HK" || got.BlockedReason == "" {
+		t.Fatalf("换代理不应解除地区与受限（只能靠实测解除）: %+v", got)
+	}
+	if got.ProbeOK || got.ProbeLatencyMs != 0 || got.ProbeAt != "" {
+		t.Fatalf("换代理后连通性应回到未知: %+v", got)
+	}
+	if got.ProxyURL != "socks5://9.9.9.9:9" {
+		t.Fatalf("新代理地址未生效: %+v", got)
+	}
+}
+
 func TestBlockedProxyGroupIDs(t *testing.T) {
 	setupTestDB(t)
 

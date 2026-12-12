@@ -47,6 +47,7 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/proxy-groups/distribute", handler.AdminDistributeProxyGroups)
 	admin.POST("/proxy-groups/distribute/preview", handler.AdminDistributePreview)
 	admin.POST("/proxy-groups/check-region", handler.AdminCheckProxyGroupRegions)
+	admin.POST("/proxy-groups/check-one", handler.AdminCheckSingleProxyGroupRegion)
 	admin.POST("/accounts/update", handler.AdminUpdateAccountProxy)
 
 	admin.GET("/mihomo/status", handler.AdminMihomoStatus)

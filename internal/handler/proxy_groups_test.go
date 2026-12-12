@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"claude2api/internal/config"
 	"claude2api/internal/repository"
@@ -40,6 +42,7 @@ func setupGroupTest(t *testing.T) *gin.Engine {
 	r.POST("/api/proxy-groups/distribute", AdminDistributeProxyGroups)
 	r.POST("/api/proxy-groups/distribute/preview", AdminDistributePreview)
 	r.POST("/api/proxy-groups/check-region", AdminCheckProxyGroupRegions)
+	r.POST("/api/proxy-groups/check-one", AdminCheckSingleProxyGroupRegion)
 	r.POST("/api/accounts/update", AdminUpdateAccountProxy)
 	return r
 }
@@ -483,4 +486,165 @@ func TestCheckRegionEndpoint(t *testing.T) {
 	if got, _ := repository.ProxyGroupByID(unreachable.ID); got.Region != "SG" || got.BlockedReason != "" {
 		t.Fatalf("探测失败不应改写已有地区与状态: %+v", got)
 	}
+}
+
+func TestCheckSingleGroupRegionEndpoint(t *testing.T) {
+	r := setupGroupTest(t)
+
+	// 本机已拒绝的端口：探测必然失败。成功路径的探测逻辑由服务层测试覆盖
+	// （桩 + 真实本地代理），这里只验证接口契约。
+	dead := &repository.ProxyGroup{Name: "不通组", ProxyURL: "socks5://127.0.0.1:1", Enabled: true, Region: "SG"}
+	other := &repository.ProxyGroup{Name: "无关组", ProxyURL: "socks5://127.0.0.1:2", Enabled: true}
+	for _, g := range []*repository.ProxyGroup{dead, other} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repository.UpdateProxyGroup(dead.ID, func(x *repository.ProxyGroup) {
+		x.ProbeOK, x.ProbeLatencyMs, x.ProbeAt = true, 700, "2026-12-12T00:00:00Z"
+	})
+
+	// 不通：检测本身执行了所以 200；返回里 ok=false 并带原因，不回显代理地址。
+	code, body := postJSON(t, r, "/api/proxy-groups/check-one", map[string]any{"id": dead.ID})
+	if code != http.StatusOK {
+		t.Fatalf("单组检测应 200: %d %s", code, body)
+	}
+	var info service.RegionInfo
+	if err := json.Unmarshal(body, &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != dead.ID || info.OK || info.Error == "" || info.LatencyMs != 0 || info.ProbeAt != "" {
+		t.Fatalf("不通应报告原因: %+v", info)
+	}
+	if bytes.Contains(body, []byte("127.0.0.1")) {
+		t.Fatalf("响应不应回显代理地址: %s", body)
+	}
+	// 失败后连通性回到未知，已有的地区结论保留。
+	got, _ := repository.ProxyGroupByID(dead.ID)
+	if got.ProbeOK || got.ProbeLatencyMs != 0 || got.ProbeAt != "" || got.Region != "SG" {
+		t.Fatalf("失败后连通性应回到未知、地区保留: %+v", got)
+	}
+	// 其他组不受单组检测影响。
+	if untouched, _ := repository.ProxyGroupByID(other.ID); untouched.ProbeOK || untouched.Region != "" {
+		t.Fatalf("单组检测不应改动其他分组: %+v", untouched)
+	}
+
+	// 分组不存在：404。
+	if code, _ := postJSON(t, r, "/api/proxy-groups/check-one", map[string]any{"id": 99999}); code != http.StatusNotFound {
+		t.Fatalf("分组不存在应 404: %d", code)
+	}
+	// 非法 ID：400。
+	for _, bad := range []any{"abc", 0, -1, nil} {
+		if code, _ := postJSON(t, r, "/api/proxy-groups/check-one", map[string]any{"id": bad}); code != http.StatusBadRequest {
+			t.Fatalf("非法 ID %v 应 400: %d", bad, code)
+		}
+	}
+}
+
+func TestGroupListViewExposesProbe(t *testing.T) {
+	r := setupGroupTest(t)
+
+	g := &repository.ProxyGroup{Name: "甲", ProxyURL: "socks5://10.0.0.6:1080", Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) {
+		x.ProbeOK, x.ProbeLatencyMs, x.ProbeAt = true, 850, "2026-12-12T00:00:00Z"
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy-groups", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var list struct {
+		Groups []struct {
+			ProbeOK   bool   `json:"probe_ok"`
+			LatencyMs int64  `json:"probe_latency_ms"`
+			ProbeAt   string `json:"probe_at"`
+			ProxyURL  string `json:"proxy_url"`
+			HasRawURL bool   `json:"has_raw_url"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Groups) != 1 {
+		t.Fatalf("应有一个组: %s", rec.Body.Bytes())
+	}
+	v := list.Groups[0]
+	if !v.ProbeOK || v.LatencyMs != 850 || v.ProbeAt != "2026-12-12T00:00:00Z" {
+		t.Fatalf("列表应带出连通性: %+v", v)
+	}
+	// 连通性字段只读：原始代理地址不随列表输出。
+	if v.ProxyURL != "" || v.HasRawURL {
+		t.Fatalf("列表不应输出原始代理地址: %+v", v)
+	}
+}
+
+// TestCheckSingleGroupRegionBusyWhileFullCheckRunning 覆盖互斥：全量检测占着锁时，
+// 单组检测应得到 409，而不是排队或与全量检测并发写同一分组。
+func TestCheckSingleGroupRegionBusyWhileFullCheckRunning(t *testing.T) {
+	r := setupGroupTest(t)
+
+	// 代理一被调用就发信号（此刻全量检测已持有锁），随后短暂挂住再放行——
+	// 保证探测有可观察的占锁窗口，且 server.Close() 不会因连接未结束而死锁。
+	reached := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	freeProxy := func() { releaseOnce.Do(func() { close(release) }) }
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		<-release
+	}))
+	defer proxy.Close()
+	// 测试中途失败也要放行代理，否则 server.Close() 会等连接等到死锁。
+	defer freeProxy()
+	g := &repository.ProxyGroup{Name: "卡住组", ProxyURL: proxy.URL, Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+
+	// 全量检测在后台跑；它内部会重试，整轮要等一会儿，用带超时的等待兜底。
+	fullDone := make(chan int, 1)
+	go func() {
+		code, _ := postJSONNoFatal(t, r, "/api/proxy-groups/check-region", map[string]any{})
+		fullDone <- code
+	}()
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("全量检测未在预期时间内进入探测")
+	}
+
+	// 此刻锁被全量检测持有：单组检测应立即让位。
+	code, _ := postJSON(t, r, "/api/proxy-groups/check-one", map[string]any{"id": g.ID})
+	if code != http.StatusConflict {
+		t.Fatalf("全量检测进行中，单组检测应得到 409: %d", code)
+	}
+	freeProxy()
+	select {
+	case fullCode := <-fullDone:
+		if fullCode != http.StatusOK {
+			t.Fatalf("全量检测应 200: %d", fullCode)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("全量检测未结束")
+	}
+}
+
+// postJSONNoFatal 与 postJSON 相同，但不在失败时调用 t.Fatal——
+// 供非测试 goroutine 使用（在那里 t.Fatal 是非法的）。
+func postJSONNoFatal(t *testing.T, r *gin.Engine, path string, body any) (int, []byte) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil
+	}
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes()
 }

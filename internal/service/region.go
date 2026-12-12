@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -46,6 +47,12 @@ const (
 )
 
 var regionCheckMu sync.Mutex
+
+// 单组检测的两种无法执行原因，供接口层映射成不同状态码。
+var (
+	ErrGroupNotFound   = errors.New("分组不存在")
+	ErrRegionCheckBusy = errors.New("地区检测正在进行中")
+)
 
 // MatchRegionKeyword 返回 text 命中的第一个禁用地区关键词，未命中返回空串。
 // 3 位以内的纯字母代码（HK/TW/CN）只在独立成词时命中——含国旗 emoji 解析出的代码，
@@ -192,12 +199,18 @@ func PlanMihomoNodes(nodes []ClashNode, portStart int, blockedKeywords []string)
 }
 
 // RegionInfo 是单个分组的地区检测结果。
+// OK/LatencyMs/ProbeAt 是连通性结论：能经该组代理访问探测端点并识别出出口地区即通。
 type RegionInfo struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Region string `json:"region"`
-	Reason string `json:"reason,omitempty"`
-	Error  string `json:"error,omitempty"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Region    string `json:"region"`
+	Reason    string `json:"reason,omitempty"`
+	Error     string `json:"error,omitempty"`
+	OK        bool   `json:"ok"`
+	LatencyMs int64  `json:"latency_ms,omitempty"`
+	ProbeAt   string `json:"probe_at,omitempty"`
+	// RegionLabel 是出口地区的显示名（如 "日本"），供提示文案直接使用。
+	RegionLabel string `json:"region_label,omitempty"`
 }
 
 // RegionCheckResult 是一轮地区检测的汇总。Kept 是本轮探测失败、但此前识别过而沿用
@@ -295,31 +308,72 @@ func failedGroupNames(infos []RegionInfo) string {
 	return strings.Join(names, ",")
 }
 
+// CheckSingleGroupRegion 单独检测一个分组的出口：只探测目标组，结果（地区、受限、连通性）
+// 写回该组并返回，供界面即时反馈。与全量检测互斥——同一时刻只跑一轮。
+// 分组不存在返回 ErrGroupNotFound；已有检测在进行时返回 ErrRegionCheckBusy。
+// 探测失败的出口同样当轮再试一次。
+func CheckSingleGroupRegion(id int64) (RegionInfo, error) {
+	g, found := repository.ProxyGroupByID(id)
+	if !found {
+		return RegionInfo{}, ErrGroupNotFound
+	}
+	if !regionCheckMu.TryLock() {
+		return RegionInfo{}, ErrRegionCheckBusy
+	}
+	defer regionCheckMu.Unlock()
+
+	keywords := config.BlockedRegionList()
+	infos := retryFailedProbes([]repository.ProxyGroup{g}, probeGroups([]repository.ProxyGroup{g}, keywords), keywords)
+	return infos[0], nil
+}
+
 func checkGroupRegion(g repository.ProxyGroup, keywords []string) RegionInfo {
-	info := RegionInfo{ID: g.ID, Name: g.Name, Region: g.Region, Reason: g.BlockedReason}
+	info := RegionInfo{
+		ID: g.ID, Name: g.Name, Region: g.Region, Reason: g.BlockedReason, ProbeAt: g.ProbeAt,
+		RegionLabel: RegionDisplayName(g.Region),
+	}
 	if g.BlockedReason == nodeVanishedReason {
 		info.Error = "节点已从订阅移除，已跳过"
 		return info
 	}
-	code, err := fetchExitRegion(g.ProxyURL)
+	code, latencyMs, err := fetchExitRegion(g.ProxyURL)
 	if err != nil {
 		info.Error = err.Error()
+		recordProbeFailure(g.ID)
+		// 返回值与库里保持一致：连通性已回到未知，不能把上次的连通时间再报给前端。
+		info.OK, info.LatencyMs, info.ProbeAt = false, 0, ""
 		return info
 	}
-	info.Region = code
-	info.Reason = RegionRestriction(code, keywords)
-	if g.Region == code && g.BlockedReason == info.Reason {
-		return info
+	info.Region, info.Reason = code, RegionRestriction(code, keywords)
+	info.OK, info.LatencyMs = true, latencyMs
+	info.RegionLabel = RegionDisplayName(code)
+	// 与账号/分组的 created_at 同格式（秒级 UTC），前端 fmtTime 可直接解析。
+	info.ProbeAt = time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	unchanged := g.Region == code && g.BlockedReason == info.Reason
+	if !unchanged {
+		if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) {
+			x.Region, x.BlockedReason = code, info.Reason
+		}) {
+			info.Error = "地区结果写入失败"
+			return info
+		}
+		if g.BlockedReason == "" && info.Reason != "" {
+			slog.Warn("[代理分组] 出口地区受限，组内账号不再参与调度", "group", g.Name, "region", code, "reason", info.Reason)
+		}
 	}
 	if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) {
-		x.Region = code
-		x.BlockedReason = info.Reason
+		x.ProbeOK, x.ProbeLatencyMs, x.ProbeAt = true, latencyMs, info.ProbeAt
 	}) {
-		info.Error = "地区结果写入失败"
-		return info
-	}
-	if g.BlockedReason == "" && info.Reason != "" {
-		slog.Warn("[代理分组] 出口地区受限，组内账号不再参与调度", "group", g.Name, "region", code, "reason", info.Reason)
+		info.Error = "连通性结果写入失败"
 	}
 	return info
+}
+
+// recordProbeFailure 探测失败时把连通性置回未知：不再声称该出口通，耗时与最后连通时间
+// 一并清掉。地区与受限状态不动——机场成片抖动是常态，一次失败不能抹掉已有结论，
+// 那些只能由成功的实测翻案。
+func recordProbeFailure(id int64) {
+	repository.UpdateProxyGroup(id, func(x *repository.ProxyGroup) {
+		x.ProbeOK, x.ProbeLatencyMs, x.ProbeAt = false, 0, ""
+	})
 }

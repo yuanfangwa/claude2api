@@ -17,7 +17,7 @@ import (
 // regionTraceURL 是经出口访问并返回 loc=<国家码> 的探测端点；测试可替换。
 var regionTraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
 
-// fetchExitRegion 经指定代理探测出口国家码；测试可替换。
+// fetchExitRegion 经指定代理探测出口国家码与耗时（毫秒）；测试可替换。
 var fetchExitRegion = probeExitRegion
 
 // regionTraceBodyLimit 探测响应的读取上限。
@@ -80,34 +80,36 @@ func StartRegionCheckLoop() {
 	}()
 }
 
-// probeExitRegion 经指定代理访问探测端点，解析 loc=<国家码>。
+// probeExitRegion 经指定代理访问探测端点，解析 loc=<国家码>，返回国家码与整次请求耗时（毫秒）。
+// 能拿到出口地区即视为该出口"通"——这与实际调度走的是同一条链路（经代理访问 HTTPS 站点）。
 // 错误信息不回显底层错误：其中可能带出代理地址与凭证。
-func probeExitRegion(proxyURL string) (string, error) {
+func probeExitRegion(proxyURL string) (string, int64, error) {
 	// {sid} 占位符在没有账号上下文时用固定值占位，仅用于探测。
 	u, err := url.Parse(strings.ReplaceAll(strings.TrimSpace(proxyURL), "{sid}", "region-check"))
 	if err != nil || u.Host == "" {
-		return "", errors.New("代理地址无效")
+		return "", 0, errors.New("代理地址无效")
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5":
 	case "socks5h":
 		u.Scheme = "socks5"
 	default:
-		return "", errors.New("该代理协议暂不支持地区检测")
+		return "", 0, errors.New("该代理协议暂不支持地区检测")
 	}
 	transport := &http.Transport{Proxy: http.ProxyURL(u)}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: regionProbeTimeout}
+	started := time.Now()
 	resp, err := client.Get(regionTraceURL)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", errors.New("出口超时")
+			return "", 0, errors.New("出口超时")
 		}
-		return "", errors.New("出口不可达")
+		return "", 0, errors.New("出口不可达")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("探测端点返回异常")
+		return "", 0, errors.New("探测端点返回异常")
 	}
 	scanner := bufio.NewScanner(io.LimitReader(resp.Body, regionTraceBodyLimit))
 	for scanner.Scan() {
@@ -117,9 +119,9 @@ func probeExitRegion(proxyURL string) (string, error) {
 		}
 		code = strings.ToUpper(strings.TrimSpace(code))
 		if len(code) == 2 && isASCIILetter(code[0]) && isASCIILetter(code[1]) {
-			return code, nil
+			return code, time.Since(started).Milliseconds(), nil
 		}
 		break
 	}
-	return "", errors.New("未能识别出口地区")
+	return "", 0, errors.New("未能识别出口地区")
 }

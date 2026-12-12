@@ -35,6 +35,11 @@ func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
 		"region_label":     service.RegionDisplayName(g.Region),
 		"blocked":          g.BlockedReason != "",
 		"blocked_reason":   g.BlockedReason,
+		// 连通性：最近一次经该组代理的出口探测。与 alive（本地端口是否存在）不同，
+		// 这里反映的是经出口能否真的连到外网。
+		"probe_ok":         g.ProbeOK,
+		"probe_latency_ms": g.ProbeLatencyMs,
+		"probe_at":         g.ProbeAt,
 	}
 }
 
@@ -233,4 +238,28 @@ func AdminCheckProxyGroupRegions(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// AdminCheckSingleProxyGroupRegion 单独检测一个分组的出口地区与连通性。
+func AdminCheckSingleProxyGroupRegion(c *gin.Context) {
+	var body struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.ID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "分组 ID 无效"})
+		return
+	}
+	info, err := service.CheckSingleGroupRegion(body.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrGroupNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "分组不存在"})
+		case errors.Is(err, service.ErrRegionCheckBusy):
+			c.JSON(http.StatusConflict, gin.H{"error": "地区检测正在进行中，请稍后再试"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "检测失败"})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, info)
 }

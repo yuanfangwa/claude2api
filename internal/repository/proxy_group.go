@@ -23,6 +23,13 @@ type ProxyGroup struct {
 	// BlockedReason 非空表示该组被系统限制：组内账号不参与调度、刷新与均分。
 	// 启用开关（Enabled）归用户，受限状态归系统，两者相互独立。
 	BlockedReason string `json:"blocked_reason" gorm:"not null;default:''"`
+	// ProbeOK 是最近一次出口探测（经该组代理访问探测端点）是否成功；
+	// ProbeLatencyMs 是该次探测的耗时，ProbeAt 是最后一次连通成功的时刻（UTC）。
+	// 探测失败时 ProbeOK 置 false，但保留上次的地区与耗时——机场抖动是常态，
+	// 不能因为一次失败就把已有结论抹掉。
+	ProbeOK        bool   `json:"probe_ok"`
+	ProbeLatencyMs int64  `json:"probe_latency_ms" gorm:"not null;default:0"`
+	ProbeAt        string `json:"probe_at" gorm:"not null;default:''"`
 }
 
 // TableName 指定表名。
@@ -102,8 +109,15 @@ func UpsertProxyGroup(g *ProxyGroup) error {
 	if db.First(&existing, g.ID).Error != nil {
 		return errors.New("分组不存在")
 	}
+	proxyChanged := existing.ProxyURL != g.ProxyURL
 	// 只更新可编辑字段：创建时间、实测地区与受限状态不被编辑接口清掉。
+	// 换代理地址也不解除受限——清掉等于把一个未经检测的出口直接放进调度，等下次检测
+	// （定时或手动）翻案；受限要解除只能靠实测。连通性字段不同：它描述的是旧地址通不通，
+	// 对新地址没有意义，换地址后回到"未知"，等检测给出新结论。
 	existing.Name, existing.ProxyURL, existing.Enabled, existing.Note = g.Name, g.ProxyURL, g.Enabled, g.Note
+	if proxyChanged {
+		existing.ProbeOK, existing.ProbeLatencyMs, existing.ProbeAt = false, 0, ""
+	}
 	if err := db.Save(&existing).Error; err != nil {
 		return err
 	}
