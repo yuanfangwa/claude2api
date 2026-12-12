@@ -686,6 +686,10 @@ th.sort-desc .sort-ind::before { content: "↓"; }
 .ts-dropdown .option { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 5px; }
 .ts-dropdown .active, .ts-dropdown .selected { background: var(--hover); color: var(--fg); }
 .ts-dropdown .selected::after { content: "✓"; margin-left: auto; color: var(--accent); }
+/* portal 到 body 的下拉（弹窗内 TomSelect）：盖过模态遮罩（z-index 1000）。 */
+body > .ts-dropdown { z-index: 1100; }
+/* 改组弹窗加宽：组名带（已停用）（受限）后缀，380px 太挤。 */
+#group-assign-mask .modal { width: 460px; }
 
 
 .pager {

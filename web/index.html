@@ -172,6 +172,7 @@
             <button id="btn-refresh-all" class="btn">一键刷新</button>
             <button id="btn-import" class="btn">批量导入</button>
             <button id="btn-del-expired" class="btn">删除失效</button>
+            <button id="btn-account-events" class="btn">移除记录</button>
           </div>
           <div id="refresh-all-progress" class="task-progress hidden">
             <div><span>正在刷新账号</span><span class="task-progress-text"></span></div>
@@ -856,6 +857,26 @@
         <div class="modal-foot">
           <button id="btn-distribute-cancel" class="btn">关闭</button>
           <button id="btn-distribute-run" class="btn btn-primary">确认执行</button>
+        </div>
+      </div>
+    </div>
+    <div id="account-events-mask" class="modal-mask hidden">
+      <div class="modal modal-lg">
+        <div class="modal-head">
+          <div class="modal-title">移除记录</div>
+          <button id="account-events-close" class="btn-link modal-x" aria-label="关闭移除记录窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <p class="cfg-hint">账号被移除或状态变化时的审计记录（新在前，最多 200 条）：被判定"会话失效"的账号由上游确认，无法恢复。</p>
+          <div id="account-events-box" class="table-area">
+            <table class="acc-table">
+              <thead><tr><th>时间</th><th>账号</th><th>事件</th><th>原因</th></tr></thead>
+              <tbody id="account-events-body"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-account-events-close" class="btn">关闭</button>
         </div>
       </div>
     </div>

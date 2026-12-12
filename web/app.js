@@ -67,6 +67,9 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
       controlInput: null,
       copyClassesToDropdown: false,
       onDelete: () => false,
+      // 弹窗体内的下拉 portal 到 body：弹窗体带 overflow-y:auto，原地展开的下拉会被
+      // 裁剪到只剩一部分（改组弹窗实测）。表格页的下拉不受裁剪影响，保持原地展开。
+      ...(select.closest(".modal-mask") ? { dropdownParent: "body" } : {}),
       onInitialize() { this.control.setAttribute("aria-label", select.getAttribute("aria-label")); },
     });
   }
@@ -1749,6 +1752,39 @@ async function runDistribute() {
   }
 }
 
+// 移除记录：账号审计事件的只读视图（每次移除/过期/失败都留痕，"少了号"可查）。
+async function openAccountEvents() {
+  $("#account-events-mask").classList.remove("hidden");
+  const body = $("#account-events-body");
+  body.innerHTML = `<tr><td colspan="4" class="empty">加载中…</td></tr>`;
+  try {
+    const data = await api("/api/account-events?limit=200");
+    const events = data.events || [];
+    if (!events.length) {
+      body.innerHTML = `<tr><td colspan="4" class="empty">暂无记录</td></tr>`;
+      return;
+    }
+    const label = { removed: "已移除", expired: "已过期", error: "查询失败" };
+    const source = { refresh: "刷新", manual: "手动" };
+    body.innerHTML = events
+      .map(
+        (e) => `<tr>
+          <td class="mono">${esc(fmtTime(e.created_at))}</td>
+          <td class="mono">${esc(e.email)}</td>
+          <td><span class="badge ${e.action === "removed" ? "error" : "unknown"}">${esc(label[e.action] || e.action)}</span><span class="distribute-count">（${esc(source[e.source] || e.source || "—")}）</span></td>
+          <td>${esc(e.reason || "—")}</td>
+        </tr>`,
+      )
+      .join("");
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="4" class="empty">加载失败: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+function closeAccountEvents() {
+  $("#account-events-mask").classList.add("hidden");
+}
+
 function openGroupAssign(email) {
   const a = ACCOUNTS.find((x) => x.email === email);
   if (!a) return;
@@ -2161,6 +2197,13 @@ $("#distribute-mask").addEventListener("click", (e) => {
   if (e.target === $("#distribute-mask")) closeDistribute();
 });
 $("#btn-group-assign-save").addEventListener("click", saveGroupAssign);
+$("#btn-account-events").addEventListener("click", openAccountEvents);
+for (const id of ["#btn-account-events-close", "#account-events-close"]) {
+  $(id).addEventListener("click", closeAccountEvents);
+}
+$("#account-events-mask").addEventListener("click", (e) => {
+  if (e.target === $("#account-events-mask")) closeAccountEvents();
+});
 for (const id of ["#btn-group-assign-cancel", "#group-assign-close"]) {
   $(id).addEventListener("click", closeGroupAssign);
 }
