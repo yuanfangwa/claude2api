@@ -83,6 +83,23 @@ func StartAccountStatusMonitor() {
 	}()
 }
 
+// CheckClient 是账号校验所需的最小上游接口；测试用假实现替换。
+type CheckClient interface {
+	GetUserInfo() (*UserInfo, error)
+}
+
+// newCheckClient 是刷新/校验用的客户端构造器，测试可替换。
+var newCheckClient = func(sessionKey, proxy, identity string, orgUUID ...string) CheckClient {
+	return NewClaudeAIForCheck(sessionKey, proxy, identity, orgUUID...)
+}
+
+// recordAccountEvent 追加一条账号审计记录；失败只记日志，不影响主流程。
+func recordAccountEvent(email, action, reason, source string) {
+	if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: email, Action: action, Reason: reason, Source: source}); err != nil {
+		slog.Warn("[账号审计] 写入失败", "email", email, "action", action, "err", err)
+	}
+}
+
 func RefreshAccount(email string) (*repository.Account, bool) {
 	account := repository.AccountByEmail(email)
 	sessionKey := SessionKey(account)
@@ -95,7 +112,7 @@ func RefreshAccount(email string) (*repository.Account, bool) {
 		return account, false
 	}
 
-	client := NewClaudeAI(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
+	client := newCheckClient(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
 	info, err := client.GetUserInfo()
 	if repository.AccountByEmail(account.Email) == nil {
 		return nil, false
@@ -104,13 +121,16 @@ func RefreshAccount(email string) (*repository.Account, bool) {
 		if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
 			if config.Get().RemoveInvalidAccount {
 				repository.DeleteAccount(account.Email)
+				recordAccountEvent(account.Email, "removed", "会话失效（上游返回 account_session_invalid）", "refresh")
 				slog.Warn("[账号刷新] 会话失效，已移除账号", "email", account.Email)
 				return nil, true
 			}
 			repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "expired" })
+			recordAccountEvent(account.Email, "expired", "会话失效，已标记过期（未开启自动移除）", "refresh")
 			return repository.AccountByEmail(account.Email), false
 		}
 		repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "error" })
+		recordAccountEvent(account.Email, "error", "刷新查询失败，保留账号", "refresh")
 		slog.Warn("[账号刷新] 查询失败，保留账号", "email", account.Email, "err", err)
 		return repository.AccountByEmail(account.Email), false
 	}

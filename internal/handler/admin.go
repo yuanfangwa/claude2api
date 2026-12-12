@@ -178,14 +178,34 @@ func AdminDeleteAccount(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&body)
 	removed := repository.DeleteAccount(body.Email)
+	if removed > 0 {
+		// 审计：手动删除也要可查，与刷新自动移除共用一张事件表。
+		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: body.Email, Action: "removed", Reason: "手动删除", Source: "manual"}); err != nil {
+			slog.Warn("[删除] 审计写入失败", "email", body.Email, "err", err)
+		}
+	}
 	slog.Info("[删除] 账号已删除", "email", body.Email, "removed", removed)
 	c.JSON(http.StatusOK, gin.H{"removed": removed})
 }
 
 func AdminDeleteExpired(c *gin.Context) {
 	emails := repository.DeleteAccountsByStatus([]string{"expired"})
+	for _, email := range emails {
+		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: email, Action: "removed", Reason: "一键删除失效账号", Source: "manual"}); err != nil {
+			slog.Warn("[删除] 审计写入失败", "email", email, "err", err)
+		}
+	}
 	slog.Info("[删除] 一键删除失效账号", "count", len(emails))
 	c.JSON(http.StatusOK, gin.H{"removed": len(emails), "emails": emails})
+}
+
+// AdminListAccountEvents 返回最近的账号事件审计记录（新在前）。
+func AdminListAccountEvents(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	if limit <= 0 {
+		limit = 200
+	}
+	c.JSON(http.StatusOK, gin.H{"events": repository.ListAccountEvents(limit)})
 }
 
 func AdminListKeys(c *gin.Context) {

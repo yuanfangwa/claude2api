@@ -1,0 +1,46 @@
+package repository
+
+import (
+	"testing"
+)
+
+func TestInsertAndListAccountEvents(t *testing.T) {
+	setupTestDB(t)
+
+	for _, e := range []*AccountEvent{
+		{Email: "a@x", Action: "removed", Reason: "会话失效", Source: "refresh"},
+		{Email: "b@x", Action: "removed", Reason: "手动删除", Source: "manual"},
+		{Email: "c@x", Action: "error", Reason: "出口不可达", Source: "refresh"},
+	} {
+		if err := InsertAccountEvent(e); err != nil {
+			t.Fatal(err)
+		}
+		if e.ID == 0 || e.CreatedAt == "" {
+			t.Fatalf("插入后应回填 ID 与时间: %+v", e)
+		}
+	}
+
+	events := ListAccountEvents(10)
+	if len(events) != 3 {
+		t.Fatalf("应查到 3 条: %d", len(events))
+	}
+	if events[0].Email != "c@x" || events[2].Email != "a@x" {
+		t.Fatalf("应按新到旧排序: %+v", events)
+	}
+
+	// limit 生效；缺账号或事件类型的记录被拒绝。
+	if got := ListAccountEvents(1); len(got) != 1 || got[0].Email != "c@x" {
+		t.Fatalf("limit 应生效: %+v", got)
+	}
+	if err := InsertAccountEvent(&AccountEvent{Action: "removed"}); err == nil {
+		t.Fatal("缺账号应报错")
+	}
+	if err := InsertAccountEvent(&AccountEvent{Email: "d@x"}); err == nil {
+		t.Fatal("缺事件类型应报错")
+	}
+	// 时间由服务端生成：传入值被覆盖。
+	e := &AccountEvent{Email: "d@x", Action: "removed", CreatedAt: "2020-01-01T00:00:00Z"}
+	if err := InsertAccountEvent(e); err != nil || e.CreatedAt == "2020-01-01T00:00:00Z" {
+		t.Fatalf("时间应由服务端生成: %+v err=%v", e, err)
+	}
+}

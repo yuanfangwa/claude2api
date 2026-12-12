@@ -72,6 +72,16 @@ func NewClaudeAI(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeA
 	return newClaudeAIWithClient(newUnderlyingClient(sessionKey, proxy, 3000), sessionKey, proxy, identity, orgUUID...)
 }
 
+// accountCheckTimeoutSeconds 是账号校验/刷新请求的硬超时。校验只发一次 /api/account，
+// 沿用 3000 秒超时曾让批量刷新被一个卡死的上游连接拖住最长 50 分钟（实测一条请求
+// 挂 6 分钟才返回）。
+const accountCheckTimeoutSeconds = 30
+
+// NewClaudeAIForCheck 构造仅用于账号校验/刷新的短超时客户端。
+func NewClaudeAIForCheck(sessionKey, proxy, identity string, orgUUID ...string) *ClaudeAI {
+	return newClaudeAIWithClient(newUnderlyingClient(sessionKey, proxy, accountCheckTimeoutSeconds), sessionKey, proxy, identity, orgUUID...)
+}
+
 // newClaudeAIWithClient 以给定底层客户端装配 ClaudeAI，外层包轮换捕获包装器。
 func newClaudeAIWithClient(client tlsclient.HttpClient, sessionKey, proxy, identity string, orgUUID ...string) *ClaudeAI {
 	wrapped := &rotationAwareClient{HttpClient: client}
