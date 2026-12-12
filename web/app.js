@@ -1336,6 +1336,7 @@ function renderProxyGroups() {
       <td>${groupStatusCell(g)}</td>
       <td>${esc(groupNoteText(g))}</td>
       <td>${actionsDropdown([
+        { action: "check", label: "检测" },
         { action: "edit", label: "编辑" },
         { action: "del", label: "删除", danger: true },
       ])}</td>
@@ -1344,11 +1345,17 @@ function renderProxyGroups() {
     .join("");
 }
 
-// enabled 组才有端口拨号探测结果（后端语义）；disabled/受限组不显示指示点。
+// 出口连通性指示点：反映"经该组代理能否真的连到外网"（最近一次出口探测的结果）。
+// 不用本地端口拨号——死节点的本地端口照样监听，亮绿点会误导。
 function groupAliveDot(g) {
   if (!g.enabled || g.blocked) return "";
-  const ok = !!g.alive;
-  return `<span class="alive-dot ${ok ? "on" : "off"}" title="${ok ? "端口存活" : "端口不可达"}"></span>`;
+  if (g.probe_ok) {
+    const latency = g.probe_latency_ms ? ` · ${g.probe_latency_ms}ms` : "";
+    return `<span class="alive-dot on" title="出口连通${latency} · ${esc(fmtTime(g.probe_at))}"></span>`;
+  }
+  // 只有真的探测失败过才画"不通"；从未探测过的不亮点（没检测过 ≠ 不通）。
+  if (!g.region && !g.probe_at) return "";
+  return '<span class="alive-dot off" title="最近一次检测：出口不通"></span>';
 }
 
 function groupRegionCell(g) {
@@ -1495,6 +1502,34 @@ async function checkRegion() {
     btn.disabled = false;
     btn.textContent = "检测出口地区";
   }
+}
+
+// 单独检测一个分组的出口地区与连通性。与全量检测互斥（同时进行时后端返回 409）。
+// 单次探测最长 10 秒、失败当轮再试一次，最长约 20 秒。
+async function checkGroupRegion(id) {
+  const g = PROXY_GROUPS.find((x) => String(x.id) === String(id));
+  const name = g ? g.name : "分组";
+  showMsg(`正在检测「${name}」的出口…`, "ok");
+  try {
+    const r = await api("/api/proxy-groups/check-one", "POST", { id: Number(id) });
+    await refreshProxyGroupsView();
+    showMsg(singleCheckMessage(name, r), r.ok ? "ok" : "err");
+  } catch (e) {
+    // 404（分组已删除）、409（已有检测在跑）等直接展示后端错误。
+    showMsg(e.message, "err");
+  }
+}
+
+// 把单组检测结果拼成一句人话：通不通、出口在哪、多久；受限时说明原因。
+function singleCheckMessage(name, r) {
+  const where = r.region_label ? `${r.region} ${r.region_label}` : r.region;
+  if (!r.ok) {
+    const kept = where ? `（保留上次结果：${where}）` : "";
+    return `「${name}」出口不通：${r.error || "未知原因"}${kept}`;
+  }
+  const latency = r.latency_ms ? `，耗时 ${r.latency_ms}ms` : "";
+  if (r.reason) return `「${name}」出口连通：${where}${latency}。受限：${r.reason}`;
+  return `「${name}」出口连通：${where}${latency}`;
 }
 
 async function saveBlockedRegions() {
@@ -2252,7 +2287,8 @@ document.addEventListener("click", (e) => {
     if (item.dataset.action === "edit") {
       const g = PROXY_GROUPS.find((x) => String(x.id) === String(tr.dataset.id));
       if (g) openProxyGroupModal(g);
-    } else if (item.dataset.action === "del") deleteProxyGroup(tr.dataset.id);
+    } else if (item.dataset.action === "check") checkGroupRegion(tr.dataset.id);
+    else if (item.dataset.action === "del") deleteProxyGroup(tr.dataset.id);
   } else if (toggle.closest("#acc-body")) {
     const tr = toggle.closest("tr[data-email]");
     if (!tr) return;
