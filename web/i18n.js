@@ -330,6 +330,8 @@
     "响应无法解析": "Unparseable response",
     "上游未返回账号信息": "Upstream returned no account info",
     "出口分组受限": "Exit group blocked",
+    // 整词在这里才翻译；带详情的「网络错误：…」走下面的 PREFIXES。
+    "网络错误": "Network error",
     // 错误账号批量改组
     "批量改组": "Bulk regroup",
     "把错误列表里的账号批量改到其他出口分组": "Move the accounts in the error list to another exit group",
@@ -414,6 +416,8 @@
     "已过期": "Expired",
     "查询失败": "Query failed",
     "手动": "Manual",
+    // 手动删除账号时写入审计记录的原因（见 handler.AdminDeleteAccount）
+    "手动删除": "Deleted manually",
     "响应方式": "Response mode",
     "每秒输出 Token": "Output tokens per second",
     "状态码": "Status code",
@@ -637,6 +641,11 @@
     [/^移除 (\d+)，(.+)$/, (m) => `${m[1]} removed, ${t(m[2])}`],
     [/^刷新失败：(.+)，原因：(.+)$/, (m) => `Refresh failed: ${m[1]} — ${t(m[2])}`],
     [/^刷新查询失败：(.+)$/, (m) => `Refresh query failed: ${t(m[1])}`],
+    // 移除记录里的整句原因与来源标签：括号内的说明若交给短语兜底会变成中英混排。
+    [/^会话失效（上游返回 account_session_invalid）$/, () => "Session expired (upstream returned account_session_invalid)"],
+    [/^会话失效，已标记过期（未开启自动移除）$/, () => "Session expired, marked as expired (auto-removal is off)"],
+    [/^刷新查询失败，保留账号$/, () => "Refresh query failed, account kept"],
+    [/^（(刷新|手动)）$/, (m) => `(${t(m[1])})`],
     [/^已移除 (.+)（会话失效）$/, (m) => `Removed ${m[1]} (session expired)`],
     [/^已跳过 (.+)：(.+)$/, (m) => `Skipped ${m[1]}: ${t(m[2])}`],
     [/^已将 (\d+) 个账号改到「(.+)」$/, (m) => `Moved ${pl(m[1], "account")} to "${groupName(m[2])}"`],

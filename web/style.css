@@ -691,6 +691,56 @@ body > .ts-dropdown { z-index: 1100; }
 /* 改组弹窗加宽：组名带（已停用）（受限）后缀，380px 太挤。 */
 #group-assign-mask .modal { width: 460px; }
 
+/* 移除记录：四列表格。固定列宽让"原因"吃掉剩余宽度并在列内换行（此前末列被账号表的
+   "不换行"规则撑到弹窗外，时间列反被挤成多行）；提示固定在顶部，表格区自己滚动、表头吸顶。 */
+#account-events-mask .modal { width: 960px; }
+#account-events-mask .events-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* 不复用 .detail-body：那个类自带纵向滚动，这里改由表格区滚动，避免双层滚动条 */
+  margin-bottom: 0;
+  padding: 18px 22px 22px;
+}
+#account-events-mask .cfg-hint {
+  flex: none;
+  margin: 0 0 12px;
+}
+#account-events-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#account-events-box .acc-table {
+  table-layout: fixed;
+  /* 窄窗口下列宽不再压缩，改由横向滚动兜底 */
+  min-width: 720px;
+  /* 吸顶表头的下边框要跟着表头走，折叠边框模式下边框不随粘滞元素移动 */
+  border-collapse: separate;
+  border-spacing: 0;
+}
+#account-events-box thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+/* 时间列 = 19 位等宽字符；事件列要放得下最宽的「查询失败（刷新）」与英文的 Query failed(Refresh) */
+#account-events-box .col-time { width: 164px; }
+#account-events-box .col-email { width: 236px; }
+#account-events-box .col-event { width: 168px; }
+#account-events-box td:nth-child(1),
+#account-events-box td:nth-child(3) { white-space: nowrap; }
+/* 来源标签与徽章之间留一点间距，否则英文下会贴成 Removed(Refresh) */
+#account-events-box .distribute-count { margin-left: 4px; }
+#account-events-box td:nth-child(1) { color: var(--muted); }
+#account-events-box td:nth-child(2) { overflow-wrap: anywhere; }
+#account-events-box td:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
 
 .pager {
   display: flex;
