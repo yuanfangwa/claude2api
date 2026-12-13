@@ -227,6 +227,20 @@ function statusBadge(status) {
   return `<span class="badge ${status}">${esc(label)}</span>`;
 }
 
+// 有失败原因可展示的账号：仅错误/已失效状态带原因（后端归类后的短句，不含代理地址等敏感信息）。
+function failureReasonOf(a) {
+  const status = statusOf(a);
+  return (status === "error" || status === "expired") && a.last_error ? a.last_error : "";
+}
+
+// 状态列：徽章下方直接显示最近一次失败原因，全文在 title 与详情弹窗里。
+function statusCell(a) {
+  const reason = failureReasonOf(a);
+  if (!reason) return statusBadge(a.status);
+  const tone = statusOf(a) === "expired" ? " warn" : "";
+  return `${statusBadge(a.status)}<div class="status-reason${tone}" title="${esc(reason)}">${esc(reason)}</div>`;
+}
+
 // 表格操作下拉：渲染与开合逻辑供账号表、分组表共用（事件在各表格的委托里分发）。
 // 打开的菜单 portal 到 body 用 fixed 定位——表格滚动容器带 overflow，会把挂在单元格里的
 // 绝对定位菜单整体裁剪（靠下的行展开必然被截断）。菜单节点用 data-owner 记住来源 toggle，
@@ -362,11 +376,17 @@ function filteredAccounts() {
   });
 }
 
+// 批量改组是"错误账号换出口"的入口：只在"错误"页签且有账号时出现。
+function updateBatchGroupButton(rows) {
+  $("#btn-batch-group").classList.toggle("hidden", filterStatus !== "error" || !rows.length);
+}
+
 function renderTable() {
   // 表格重渲染会移除 toggle，portal 菜单不收会变成孤儿。
   closeAllActionsMenus();
   const body = $("#acc-body");
   const rows = filteredAccounts();
+  updateBatchGroupButton(rows);
 
   if (!ACCOUNTS.length) {
     body.innerHTML = `<tr><td colspan="11" class="empty">暂无账号</td></tr>`;
@@ -388,7 +408,7 @@ function renderTable() {
     .map((a, i) => `<tr data-email="${esc(a.email)}">
       <td>${start + i + 1}</td>
       <td class="mono">${esc(a.email)}</td>
-      <td>${statusBadge(a.status)}</td>
+      <td>${statusCell(a)}</td>
       <td><span class="account-plan" title="${esc(a.subscription_plan)}">${esc(accountPlanText(a.subscription_plan))}</span></td>
       <td>${accountGroupCell(a)}</td>
       <td class="account-usage-cell" title="${esc(a.usage_updated_at ? `记录于 ${fmtTime(a.usage_updated_at)}` : "")}">${renderAccountUsage(a, "5h")}</td>
@@ -539,13 +559,73 @@ async function importAccounts() {
   }
 }
 
+// 逐个刷新一批账号并按结局归类：正常 / 已移除 / 已跳过 / 失败（按原因计数）。
+// 单个账号的请求失败不影响其余账号。原始错误全文只进后端日志，这里只拿到归类后的原因。
+async function refreshAccounts(emails, onProgress) {
+  const tally = { ok: 0, removed: 0, skipped: 0, failed: new Map() };
+  let completed = 0;
+  await Promise.allSettled(
+    emails.map(async (email) => {
+      try {
+        const r = await api("/api/accounts/refresh", "POST", { email });
+        // 只要刷新后仍是错误/已失效就算失败；早于"记录原因"功能的历史账号没有原因，记为未知。
+        const failedReason = r.account && (r.account.status === "error" || r.account.status === "expired") ? r.account.last_error || "未知原因" : "";
+        if (r.removed) tally.removed += 1;
+        else if (r.skipped) tally.skipped += 1;
+        else if (failedReason) tally.failed.set(failedReason, (tally.failed.get(failedReason) || 0) + 1);
+        else tally.ok += 1;
+      } catch (e) {
+        const reason = e.message || "请求失败";
+        tally.failed.set(reason, (tally.failed.get(reason) || 0) + 1);
+      } finally {
+        if (onProgress) onProgress((completed += 1), emails.length);
+      }
+    }),
+  );
+  return tally;
+}
+
+function failedCount(tally) {
+  let n = 0;
+  for (const count of tally.failed.values()) n += count;
+  return n;
+}
+
+// 刷新汇总，如"正常 30，失败 6（连接被中断 4 个、出口超时 2 个），移除 1，跳过 1"：
+// 除"正常"外只列非零项，失败按原因从多到少排。
+function refreshSummary(tally) {
+  const parts = [`正常 ${tally.ok}`];
+  if (tally.failed.size) {
+    const reasons = [...tally.failed]
+      .sort((x, y) => y[1] - x[1])
+      .map(([reason, n]) => `${reason} ${n} 个`)
+      .join("、");
+    parts.push(`失败 ${failedCount(tally)}（${reasons}）`);
+  }
+  if (tally.removed) parts.push(`移除 ${tally.removed}`);
+  if (tally.skipped) parts.push(`跳过 ${tally.skipped}`);
+  return parts.join("，");
+}
+
+// 单账号刷新的提示：按结局如实反馈（此前失败也提示"已更新"）。
+function singleRefreshResult(email, tally) {
+  if (tally.removed) return [`已移除 ${email}（会话失效）`, "ok"];
+  if (tally.skipped) return [`已跳过 ${email}：出口分组受限`, "ok"];
+  if (tally.failed.size) {
+    const reason = [...tally.failed.keys()][0];
+    return [`刷新失败：${email}，原因：${reason}`, "err"];
+  }
+  return [`已更新 ${email}`, "ok"];
+}
+
 async function refreshAccount(email, button) {
   button.disabled = true;
   button.textContent = "刷新中…";
   try {
-    const r = await api("/api/accounts/refresh", "POST", { email });
+    const tally = await refreshAccounts([email]);
     await loadAccounts();
-    showMsg(r.removed ? `已移除 ${email}` : `已更新 ${email}`, "ok");
+    const [msg, kind] = singleRefreshResult(email, tally);
+    showMsg(msg, kind);
   } catch (e) {
     showMsg("刷新失败: " + e.message, "err");
   } finally {
@@ -555,21 +635,17 @@ async function refreshAccount(email, button) {
 }
 
 async function refreshAllAccounts() {
-  const btn = $("#btn-refresh-all"), count = ACCOUNTS.length;
-  if (!count) return showMsg("当前没有可刷新的账号", "ok");
+  const btn = $("#btn-refresh-all"), emails = ACCOUNTS.map((a) => a.email);
+  if (!emails.length) return showMsg("当前没有可刷新的账号", "ok");
   btn.disabled = true;
   btn.textContent = "刷新中…";
-  let completed = 0;
-  setProgress("#refresh-all-progress", 0, count);
+  setProgress("#refresh-all-progress", 0, emails.length);
   try {
-    const results = await Promise.allSettled(ACCOUNTS.map(async (a) => {
-      try { return await api("/api/accounts/refresh", "POST", { email: a.email }); }
-      finally { setProgress("#refresh-all-progress", ++completed, count); }
-    }));
-    const failed = results.filter((r) => r.status === "rejected").length;
-    setProgress("#refresh-all-progress", count, count, failed ? `完成，失败 ${failed}` : "刷新完成");
+    const tally = await refreshAccounts(emails, (done, total) => setProgress("#refresh-all-progress", done, total));
+    const failed = failedCount(tally);
+    setProgress("#refresh-all-progress", emails.length, emails.length, failed ? `完成，失败 ${failed}` : "刷新完成");
     await loadAccounts();
-    showMsg(failed ? `刷新完成：成功 ${count - failed}，失败 ${failed}` : `已刷新 ${count} 个账号`, failed ? "err" : "ok");
+    showMsg(`刷新完成：${refreshSummary(tally)}`, failed ? "err" : "ok");
   } catch (e) {
     showMsg("一键刷新失败: " + e.message, "err");
   } finally {
@@ -627,6 +703,9 @@ async function openDetail(email) {
         a.status || "unknown"
       ] || a.status,
     ],
+  ];
+  if (failureReasonOf(a)) rows.push(["失败原因", failureReasonOf(a)]);
+  rows.push(
     ["组织 UUID", a.org_uuid || "—"],
     ["套餐", accountPlanText(a.subscription_plan)],
     ["出口分组", accountGroupLabel(a)],
@@ -638,7 +717,7 @@ async function openDetail(email) {
     ["创建时间", fmtTime(a.created_at) || "—"],
     ["已存活", fmtSurvived(a.created_at)],
     ["更新时间", fmtTime(a.updated_at) || "—"],
-  ];
+  );
   try {
     const query = new URLSearchParams({ account: email, days: 0, group: "model", offset: 0, limit: 10, timezone_offset: new Date().getTimezoneOffset() });
     const { usage } = await api(`/api/usage?${query}`);
@@ -1834,6 +1913,91 @@ function closeGroupAssign() {
   $("#group-assign-mask").classList.add("hidden");
 }
 
+// ---- 错误账号批量改组 ----
+// 列表取自当前筛选出的错误账号（受搜索框影响），默认全选；执行前预览"将把 N 个账号改到 X"。
+// 这些账号多数是出口抖动导致的失败，换到可用分组后再刷新一次即可知道是否恢复。
+
+async function openBatchGroup() {
+  const rows = filteredAccounts().filter((a) => statusOf(a) === "error");
+  if (!rows.length) return showMsg("当前没有错误账号", "ok");
+  await loadProxyGroups();
+  $("#batch-group-list").innerHTML = rows.map(batchGroupRow).join("");
+  fillGroupSelect($("#batch-group-select"), { value: 0, withDisabledSuffix: true });
+  $("#batch-group-refresh").checked = true;
+  updateBatchGroupState();
+  $("#batch-group-mask").classList.remove("hidden");
+}
+
+function batchGroupRow(a) {
+  const group = accountGroupLabel(a);
+  const reason = failureReasonOf(a) || "—";
+  const known = reason !== "—";
+  return `<label class="batch-group-row">
+    <input type="checkbox" value="${esc(a.email)}" checked />
+    <span class="mono batch-group-email" title="${esc(a.email)}">${esc(a.email)}</span>
+    <span class="batch-group-from" title="${esc(group)}">${esc(group)}</span>
+    <span class="batch-group-reason${known ? " status-reason" : " region-empty"}" title="${esc(reason)}">${esc(reason)}</span>
+  </label>`;
+}
+
+function batchGroupSelection() {
+  return [...document.querySelectorAll("#batch-group-list input:checked")].map((input) => input.value);
+}
+
+function groupTargetLabel(groupID) {
+  if (!groupID) return "全局（不分组）";
+  return (groupById(groupID) || {}).name || `#${groupID}`;
+}
+
+// 同步勾选框与预览：已选数量、全选框的三态、"将把 N 个账号改到「X」"。
+function updateBatchGroupState() {
+  const inputs = [...document.querySelectorAll("#batch-group-list input")];
+  const chosen = inputs.filter((input) => input.checked).length;
+  const all = $("#batch-group-all");
+  all.checked = inputs.length > 0 && chosen === inputs.length;
+  all.indeterminate = chosen > 0 && chosen < inputs.length;
+  $("#batch-group-count").textContent = `已选 ${chosen}/${inputs.length}`;
+  const target = groupTargetLabel(Number($("#batch-group-select").value) || 0);
+  $("#batch-group-preview").textContent = chosen ? `将把 ${chosen} 个账号改到「${target}」` : "请先勾选要改组的账号";
+  $("#btn-batch-group-run").disabled = !chosen;
+}
+
+function closeBatchGroup() {
+  $("#batch-group-mask").classList.add("hidden");
+}
+
+async function runBatchGroup() {
+  const emails = batchGroupSelection();
+  const groupID = Number($("#batch-group-select").value) || 0;
+  const shouldRefresh = $("#batch-group-refresh").checked;
+  const btn = $("#btn-batch-group-run");
+  btn.disabled = true;
+  btn.textContent = "改组中…";
+  try {
+    const res = await api("/api/accounts/batch-group", "POST", { emails, proxy_group_id: groupID });
+    const moved = res.emails || [];
+    closeBatchGroup();
+    await Promise.all([loadAccounts(), loadProxyGroups()]);
+    // 分组表的账号数变了，同步刷新。
+    renderProxyGroups();
+    let msg = `已将 ${moved.length} 个账号改到「${groupTargetLabel(groupID)}」`;
+    let tally = null;
+    if (shouldRefresh && moved.length) {
+      setProgress("#refresh-all-progress", 0, moved.length);
+      tally = await refreshAccounts(moved, (done, total) => setProgress("#refresh-all-progress", done, total));
+      setProgress("#refresh-all-progress", moved.length, moved.length, "刷新完成");
+      await loadAccounts();
+      msg += `；刷新：${refreshSummary(tally)}`;
+    }
+    showMsg(msg, tally && failedCount(tally) ? "err" : "ok");
+  } catch (e) {
+    showMsg("批量改组失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "执行改组";
+  }
+}
+
 async function saveGroupAssign() {
   if (!groupAssignEmail) return;
   const email = groupAssignEmail;
@@ -2245,6 +2409,20 @@ for (const id of ["#btn-group-assign-cancel", "#group-assign-close"]) {
 $("#group-assign-mask").addEventListener("click", (e) => {
   if (e.target === $("#group-assign-mask")) closeGroupAssign();
 });
+$("#btn-batch-group").addEventListener("click", openBatchGroup);
+for (const id of ["#btn-batch-group-cancel", "#batch-group-close"]) {
+  $(id).addEventListener("click", closeBatchGroup);
+}
+$("#batch-group-mask").addEventListener("click", (e) => {
+  if (e.target === $("#batch-group-mask")) closeBatchGroup();
+});
+$("#batch-group-all").addEventListener("change", (e) => {
+  document.querySelectorAll("#batch-group-list input").forEach((input) => (input.checked = e.target.checked));
+  updateBatchGroupState();
+});
+$("#batch-group-list").addEventListener("change", updateBatchGroupState);
+$("#batch-group-select").addEventListener("change", updateBatchGroupState);
+$("#btn-batch-group-run").addEventListener("click", runBatchGroup);
 
 $("#detail-close").addEventListener("click", closeDetail);
 $("#detail-mask").addEventListener("click", (e) => {
@@ -2263,6 +2441,7 @@ document.addEventListener("keydown", (e) => {
       closeProxyGroupModal();
     if (!$("#group-assign-mask").classList.contains("hidden"))
       closeGroupAssign();
+    $("#batch-group-mask").classList.add("hidden");
   }
 });
 

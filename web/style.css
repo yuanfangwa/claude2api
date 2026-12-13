@@ -2167,6 +2167,84 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   color: var(--muted);
 }
 
+/* 账号状态列下方的失败原因：单行省略，全文在 title 与详情弹窗里 */
+.status-reason {
+  margin-top: 4px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--err);
+}
+.status-reason.warn {
+  color: var(--warn);
+}
+
+/* 错误账号批量改组弹窗 */
+#batch-group-mask .modal {
+  width: 640px;
+}
+.batch-pick-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.batch-pick-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--fg);
+}
+.batch-group-list {
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.batch-group-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 130px) minmax(0, 170px);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.batch-group-row:last-child {
+  border-bottom: 0;
+}
+.batch-group-email,
+.batch-group-from,
+.batch-group-reason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-group-from {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* 弹窗列表里的原因独占一列，不需要表格单元格里的宽度限制 */
+.batch-group-row .status-reason {
+  margin-top: 0;
+  max-width: none;
+}
+.batch-group-modal .batch-pick-all {
+  margin-top: 4px;
+  font-size: 14px;
+}
+.batch-group-preview {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--fg);
+}
+
 /* 表格操作下拉（账号表与分组表共用） */
 .actions-menu {
   position: relative;

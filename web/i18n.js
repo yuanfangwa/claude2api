@@ -321,6 +321,30 @@
     "地区结果写入失败": "Failed to save the region result",
     "连通性结果写入失败": "Failed to save the connectivity result",
     "分组 ID 无效": "Invalid group ID",
+    // 刷新失败原因（后端归类的短句：显示在状态列、详情、批量改组列表与刷新汇总里）
+    "会话失效": "Session expired",
+    "连接被中断": "Connection dropped",
+    "未知原因": "Unknown reason",
+    "代理连不上": "Proxy unreachable",
+    "TLS 握手失败": "TLS handshake failed",
+    "响应无法解析": "Unparseable response",
+    "上游未返回账号信息": "Upstream returned no account info",
+    "出口分组受限": "Exit group blocked",
+    // 错误账号批量改组
+    "批量改组": "Bulk regroup",
+    "把错误列表里的账号批量改到其他出口分组": "Move the accounts in the error list to another exit group",
+    "错误账号批量改组": "Bulk regroup error accounts",
+    "关闭批量改组窗口": "Close bulk regroup dialog",
+    "把错误列表里的账号整体换到另一个出口分组。勾选要改组的账号，再选目标分组；受限的分组不能选。": "Move the accounts in the error list to another exit group. Tick the accounts to move, then pick the target group; blocked groups cannot be chosen.",
+    "全选": "Select all",
+    "目标分组": "Target group",
+    "选择目标分组": "Choose target group",
+    "改组后立即刷新这些账号": "Refresh these accounts right after moving",
+    "执行改组": "Move accounts",
+    "改组中…": "Moving…",
+    "请先勾选要改组的账号": "Tick the accounts to move first",
+    "失败原因": "Failure reason",
+    "当前没有错误账号": "No error accounts",
     "受限": "Blocked",
     "禁用地区已保存": "Blocked regions saved",
     "出口地区检测将在数秒后自动完成": "Exit region tests will finish automatically in a few seconds",
@@ -525,6 +549,7 @@
     "导入失败": "Import failed",
     "刷新失败": "Refresh failed",
     "一键刷新失败": "Refresh all failed",
+    "批量改组失败": "Bulk regroup failed",
     "删除失败": "Delete failed",
     "加载配置失败": "Failed to load settings",
     "保存设置失败": "Failed to save settings",
@@ -558,6 +583,17 @@
   // ----------------------------------------------------------------- regex
   const N = "(\\d[\\d,]*)";
   const pl = (count, word) => `${count} ${word}${count === "1" ? "" : "s"}`;
+  // 刷新汇总里的原因清单："连接被中断 4 个、出口超时 2 个" → "Connection dropped ×4, Exit timed out ×2"
+  const reasonList = (text) =>
+    text
+      .split("、")
+      .map((part) => {
+        const hit = /^(.*) (\d+) 个$/.exec(part);
+        return hit ? `${t(hit[1])} ×${hit[2]}` : t(part);
+      })
+      .join(", ");
+  // 目标分组的名字是用户数据，原样保留；只有"全局（不分组）"是界面固定文案，需要翻译。
+  const groupName = (name) => (name === "全局（不分组）" ? t(name) : name);
   const REGEX = [
     [/^(\d+(?:\.\d+)?)(万|亿)$/, (m) => compactNumber(m[1], m[2])],
     [/^已用 (.+)$/, (m) => `Used ${m[1]}`],
@@ -590,6 +626,26 @@
     [/^完成，失败 (\d+)$/, (m) => `Done, ${m[1]} failed`],
     [/^刷新完成：成功 (\d+)，失败 (\d+)$/, (m) => `Refresh complete: ${m[1]} succeeded, ${m[2]} failed`],
     [/^已刷新 (\d+) 个账号$/, (m) => `Refreshed ${pl(m[1], "account")}`],
+    // 刷新结局与批量改组的动态文案按结构递归翻译。
+    [/^刷新完成：(.+)$/, (m) => `Refresh complete: ${t(m[1])}`],
+    [/^刷新：(.+)$/, (m) => `Refreshed: ${t(m[1])}`],
+    [/^正常 (\d+)$/, (m) => `${m[1]} OK`],
+    [/^正常 (\d+)，(.+)$/, (m) => `${m[1]} OK, ${t(m[2])}`],
+    [/^失败 (\d+)（(.+)）$/, (m) => `${m[1]} failed (${reasonList(m[2])})`],
+    [/^失败 (\d+)（(.+)），(.+)$/, (m) => `${m[1]} failed (${reasonList(m[2])}), ${t(m[3])}`],
+    [/^移除 (\d+)$/, (m) => `${m[1]} removed`],
+    [/^移除 (\d+)，(.+)$/, (m) => `${m[1]} removed, ${t(m[2])}`],
+    [/^刷新失败：(.+)，原因：(.+)$/, (m) => `Refresh failed: ${m[1]} — ${t(m[2])}`],
+    [/^刷新查询失败：(.+)$/, (m) => `Refresh query failed: ${t(m[1])}`],
+    [/^已移除 (.+)（会话失效）$/, (m) => `Removed ${m[1]} (session expired)`],
+    [/^已跳过 (.+)：(.+)$/, (m) => `Skipped ${m[1]}: ${t(m[2])}`],
+    [/^已将 (\d+) 个账号改到「(.+)」$/, (m) => `Moved ${pl(m[1], "account")} to "${groupName(m[2])}"`],
+    [/^(.+?)；刷新：(.+)$/, (m) => `${t(m[1])}; refreshed: ${t(m[2])}`],
+    [/^将把 (\d+) 个账号改到「(.+)」$/, (m) => `${pl(m[1], "account")} will be moved to "${groupName(m[2])}"`],
+    [/^已选 (\d+)\/(\d+)$/, (m) => `${m[1]}/${m[2]} selected`],
+    [/^HTTP (\d+)（被上游拒绝）$/, (m) => `HTTP ${m[1]} (rejected by upstream)`],
+    [/^HTTP (\d+)（请求过于频繁）$/, (m) => `HTTP ${m[1]} (rate limited)`],
+    [/^HTTP (\d+)（上游服务异常）$/, (m) => `HTTP ${m[1]} (upstream error)`],
     [/^已移除 (.+)$/, (m) => `Removed ${m[1]}`],
     [/^已更新 (.+)$/, (m) => `Updated ${m[1]}`],
     [/^确认删除账号 (.+?) ？$/, (m) => `Delete account ${m[1]}?`],
@@ -614,7 +670,7 @@
     [/^跳过 (\d+)，(.+)$/, (m) => `${m[1]} skipped, ${t(m[2])}`],
     [/^其中 (\d+) 个沿用上次结果$/, (m) => `${m[1]} kept their previous result`],
     [/^托管节点：(.+)（由同步订阅维护）$/, (m) => `Managed node: ${m[1]} (maintained by subscription sync)`],
-    [/^该分组出口受限（(.+)），不能绑定账号$/, (m) => `This group's exit is blocked (${m[1]}); accounts cannot be bound to it`],
+    [/^该分组出口受限（(.+)），不能绑定账号$/, (m) => `This group's exit is blocked (${t(m[1])}); accounts cannot be bound to it`],
     // 单组检测的结果提示。受限/不通的原因由后端给出，已能单独匹配上面的规则。
     [/^正在检测「(.+)」的出口…$/, (m) => `Testing the exit of "${m[1]}"…`],
     [/^「(.+)」出口连通：(.+?)，耗时 (\d+)ms。受限：(.+)$/, (m) => `"${m[1]}" exit reachable: ${t(m[2])}, ${m[3]} ms. Blocked: ${t(m[4])}`],

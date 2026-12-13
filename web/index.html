@@ -172,6 +172,7 @@
             <button id="btn-refresh-all" class="btn">一键刷新</button>
             <button id="btn-import" class="btn">批量导入</button>
             <button id="btn-del-expired" class="btn">删除失效</button>
+            <button id="btn-batch-group" class="btn hidden" title="把错误列表里的账号批量改到其他出口分组">批量改组</button>
             <button id="btn-account-events" class="btn">移除记录</button>
           </div>
           <div id="refresh-all-progress" class="task-progress hidden">
@@ -896,6 +897,32 @@
         <div class="modal-foot">
           <button id="btn-group-assign-cancel" class="btn">取消</button>
           <button id="btn-group-assign-save" class="btn btn-primary">保存</button>
+        </div>
+      </div>
+    </div>
+    <div id="batch-group-mask" class="modal-mask hidden">
+      <div class="modal modal-lg batch-group-modal">
+        <div class="modal-head">
+          <div class="modal-title">错误账号批量改组</div>
+          <button id="batch-group-close" class="btn-link modal-x" aria-label="关闭批量改组窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <p class="block-desc">把错误列表里的账号整体换到另一个出口分组。勾选要改组的账号，再选目标分组；受限的分组不能选。</p>
+          <div class="batch-pick-head">
+            <label class="batch-pick-all"><input type="checkbox" id="batch-group-all" checked /> 全选</label>
+            <span id="batch-group-count"></span>
+          </div>
+          <div id="batch-group-list" class="batch-group-list"></div>
+          <label class="field">
+            目标分组
+            <select id="batch-group-select" aria-label="选择目标分组"></select>
+          </label>
+          <label class="batch-pick-all"><input type="checkbox" id="batch-group-refresh" checked /> 改组后立即刷新这些账号</label>
+          <p id="batch-group-preview" class="batch-group-preview"></p>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-batch-group-cancel" class="btn">取消</button>
+          <button id="btn-batch-group-run" class="btn btn-primary">执行改组</button>
         </div>
       </div>
     </div>
