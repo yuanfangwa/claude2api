@@ -7,8 +7,9 @@ import "errors"
 // Action 取值：removed（被移除）/ expired（会话失效）/ error（查询失败）。
 // Source 取值：refresh（刷新时自动）/ manual（人工操作）。
 type AccountEvent struct {
-	ID     int64  `json:"id" gorm:"primaryKey"`
-	Email  string `json:"email" gorm:"not null;default:''"`
+	ID int64 `json:"id" gorm:"primaryKey"`
+	// Email 带索引：写记录前要按账号取最新一条做去重，每个失败账号每个巡检周期查一次。
+	Email  string `json:"email" gorm:"not null;default:'';index"`
 	Action string `json:"action" gorm:"not null;default:''"`
 	Reason string `json:"reason" gorm:"not null;default:''"`
 	Source string `json:"source" gorm:"not null;default:''"`
@@ -43,4 +44,16 @@ func ListAccountEvents(limit int) []AccountEvent {
 		return []AccountEvent{}
 	}
 	return out
+}
+
+// LatestAccountEvent 返回指定账号最新的一条事件；没有记录时返回 nil。
+func LatestAccountEvent(email string) *AccountEvent {
+	if email == "" {
+		return nil
+	}
+	var e AccountEvent
+	if err := db.Where("email = ?", email).Order("id DESC").First(&e).Error; err != nil {
+		return nil
+	}
+	return &e
 }

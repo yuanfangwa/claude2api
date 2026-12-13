@@ -174,3 +174,55 @@ func TestAssignAccountsToGroup(t *testing.T) {
 		t.Fatal("被拒绝的请求不应改动账号")
 	}
 }
+
+// TestAccountEventDeduplicatesRepeatedStatus 覆盖审计记录的去重规则：状态类记录只在
+// 相对该账号上一条记录发生变化时写一条，移除记录每次都写。
+func TestAccountEventDeduplicatesRepeatedStatus(t *testing.T) {
+	setupSyncTest(t)
+	count := func() int { return len(repository.ListAccountEvents(100)) }
+
+	// 状态巡检每个周期都会把同一个失败账号再查一遍：同样的失败只留一条。
+	recordAccountEvent("a@x", "error", "连接被中断", "refresh")
+	recordAccountEvent("a@x", "error", "连接被中断", "refresh")
+	if got := count(); got != 1 {
+		t.Fatalf("重复的失败只应留一条: %d", got)
+	}
+	// 原因变了、事件变了，都值得再记一条。
+	recordAccountEvent("a@x", "error", "出口超时", "refresh")
+	recordAccountEvent("a@x", "expired", "会话失效", "refresh")
+	if got := count(); got != 3 {
+		t.Fatalf("原因或事件变化应各记一条: %d", got)
+	}
+	// 移除不受去重限制：每次移除都必须可查（重新导入后再删一次也要留痕）。
+	recordAccountEvent("a@x", "removed", "手动删除", "manual")
+	recordAccountEvent("a@x", "removed", "手动删除", "manual")
+	if got := count(); got != 5 {
+		t.Fatalf("移除记录每次都应保留: %d", got)
+	}
+	// 移除之后再次出现同样的失败，是新的一段生命周期，照常记录。
+	recordAccountEvent("a@x", "expired", "会话失效", "refresh")
+	if got := count(); got != 6 {
+		t.Fatalf("移除之后的状态变化应记录: %d", got)
+	}
+}
+
+// TestRefreshRepeatedFailureWritesOneEvent 覆盖真实刷新链路：同一账号连续多个巡检周期
+// 都以同一原因失败（哪怕中途恢复过），审计表里只有一条。
+func TestRefreshRepeatedFailureWritesOneEvent(t *testing.T) {
+	setupAuditTest(t, nil)
+	fail := errors.New(`查询账号信息失败: Get "https://claude.ai/api/account": EOF`)
+	useCheckClient(t, fakeCheckClient{err: fail})
+	for range 3 {
+		RefreshAccountOutcome("a@example.com")
+	}
+	// 中途恢复一次之后再次以同一原因失败：从审计角度仍是同一段问题，不重复记录。
+	useCheckClient(t, fakeOKCheckClient{})
+	RefreshAccountOutcome("a@example.com")
+	useCheckClient(t, fakeCheckClient{err: fail})
+	RefreshAccountOutcome("a@example.com")
+
+	events := repository.ListAccountEvents(100)
+	if len(events) != 1 || !strings.Contains(events[0].Reason, "连接被中断") {
+		t.Fatalf("反复以同一原因失败只应留一条审计记录: %+v", events)
+	}
+}

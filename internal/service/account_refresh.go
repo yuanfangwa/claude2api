@@ -25,6 +25,9 @@ const (
 	reasonNetwork        = "网络错误"
 	// skipBlockedGroup 是"没有发起检测"的原因：账号所在出口分组受限，不能从该出口访问上游。
 	skipBlockedGroup = "出口分组受限"
+
+	// eventRemoved 是审计事件"被移除"的类型标识，写入时不去重（见 recordAccountEvent）。
+	eventRemoved = "removed"
 )
 
 // upstreamStatusRe 取出错误文本里上游返回的 HTTP 状态码。GetUserInfo 的非 200 错误
@@ -140,7 +143,7 @@ func refreshFailed(account *repository.Account, err error) RefreshOutcome {
 	if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
 		if config.Get().RemoveInvalidAccount {
 			repository.DeleteAccount(account.Email)
-			recordAccountEvent(account.Email, "removed", ReasonSessionInvalid+"（上游返回 account_session_invalid）", "refresh")
+			recordAccountEvent(account.Email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "refresh")
 			slog.Warn("[账号刷新] 会话失效，已移除账号", "email", account.Email)
 			return RefreshOutcome{Removed: true}
 		}

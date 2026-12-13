@@ -44,3 +44,24 @@ func TestInsertAndListAccountEvents(t *testing.T) {
 		t.Fatalf("时间应由服务端生成: %+v err=%v", e, err)
 	}
 }
+
+func TestLatestAccountEvent(t *testing.T) {
+	setupTestDB(t)
+
+	if got := LatestAccountEvent("a@x"); got != nil {
+		t.Fatalf("没有记录时应返回 nil: %+v", got)
+	}
+	for _, e := range []*AccountEvent{
+		{Email: "a@x", Action: "error", Reason: "首次"},
+		{Email: "b@x", Action: "removed", Reason: "别的账号，不参与比较"},
+		{Email: "a@x", Action: "error", Reason: "最新"},
+	} {
+		if err := InsertAccountEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := LatestAccountEvent("a@x")
+	if got == nil || got.Reason != "最新" {
+		t.Fatalf("应只取该账号最新的一条: %+v", got)
+	}
+}

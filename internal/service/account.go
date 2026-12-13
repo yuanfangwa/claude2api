@@ -97,7 +97,16 @@ var newCheckClient = func(sessionKey, proxy, identity string, orgUUID ...string)
 }
 
 // recordAccountEvent 追加一条账号审计记录；失败只记日志，不影响主流程。
+//
+// 状态类记录（查询失败/过期）只在相对该账号上一条记录发生变化时才写：状态巡检每个周期
+// 都会把同一个失败账号再查一遍，每次都写会刷屏，还会把真正的移除记录挤出界面可见的
+// 最近 200 条。移除记录不受此限——每次移除都必须可查。
 func recordAccountEvent(email, action, reason, source string) {
+	if action != eventRemoved {
+		if last := repository.LatestAccountEvent(email); last != nil && last.Action == action && last.Reason == reason {
+			return
+		}
+	}
 	if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: email, Action: action, Reason: reason, Source: source}); err != nil {
 		slog.Warn("[账号审计] 写入失败", "email", email, "action", action, "err", err)
 	}
