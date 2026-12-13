@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -215,19 +216,35 @@ func AdminUpdateAccountProxy(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// validateImportGroup 校验导入/改组时的分组 ID：0 表示不绑定；受限组不能绑定账号。
+// maxBatchAssignAccounts 是一次批量改组的账号数上限，防误操作把整个账号池一次挪走。
+const maxBatchAssignAccounts = 500
+
+// AdminBatchAssignGroup 把一批账号改到指定分组（0 = 回全局代理）。
+// 典型用途：出口抖动后，把"错误"列表里的账号整体换到可用的分组。
+func AdminBatchAssignGroup(c *gin.Context) {
+	var body struct {
+		Emails       []string `json:"emails"`
+		ProxyGroupID int64    `json:"proxy_group_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	if len(body.Emails) > maxBatchAssignAccounts {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("一次最多改组 %d 个账号", maxBatchAssignAccounts)})
+		return
+	}
+	updated, err := service.AssignAccountsToGroup(body.Emails, body.ProxyGroupID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": len(updated), "emails": updated})
+}
+
+// validateImportGroup 校验导入/改组时的分组 ID；规则与批量改组共用同一处实现。
 func validateImportGroup(groupID int64) error {
-	if groupID == 0 {
-		return nil
-	}
-	g, ok := repository.ProxyGroupByID(groupID)
-	if !ok {
-		return errors.New("出口分组不存在")
-	}
-	if g.BlockedReason != "" {
-		return errors.New("该分组出口受限（" + g.BlockedReason + "），不能绑定账号")
-	}
-	return nil
+	return service.ValidateBindableGroup(groupID)
 }
 
 // AdminCheckProxyGroupRegions 经每个分组的出口实测地区并套用限制规则。

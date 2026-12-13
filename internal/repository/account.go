@@ -8,19 +8,22 @@ import (
 
 // Account 是一条账号记录。
 type Account struct {
-	ID               uint              `json:"-" gorm:"primaryKey"`
-	Email            string            `json:"email" gorm:"uniqueIndex;not null"`
-	OrgUUID          string            `json:"org_uuid" gorm:"column:org_uuid"`
-	Cookies          map[string]string `json:"-" gorm:"serializer:json"`
-	Status           string            `json:"status,omitempty"`
-	SubscriptionPlan string            `json:"subscription_plan"`
-	ProxyGroupID     int64             `json:"proxy_group_id"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	Usage            *AccountUsage     `json:"usage" gorm:"serializer:json;type:text"`
-	UsageUpdatedAt   *time.Time        `json:"usage_updated_at"`
-	Models           []AccountModel    `json:"models" gorm:"serializer:json;type:text"`
-	ModelsUpdatedAt  *time.Time        `json:"models_updated_at"`
+	ID      uint              `json:"-" gorm:"primaryKey"`
+	Email   string            `json:"email" gorm:"uniqueIndex;not null"`
+	OrgUUID string            `json:"org_uuid" gorm:"column:org_uuid"`
+	Cookies map[string]string `json:"-" gorm:"serializer:json"`
+	Status  string            `json:"status,omitempty"`
+	// LastError 是最近一次刷新的失败原因（后端归类后的短句，不含代理地址等敏感信息）；
+	// 账号状态不是 error/expired 时为空。
+	LastError        string         `json:"last_error,omitempty"`
+	SubscriptionPlan string         `json:"subscription_plan"`
+	ProxyGroupID     int64          `json:"proxy_group_id"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+	Usage            *AccountUsage  `json:"usage" gorm:"serializer:json;type:text"`
+	UsageUpdatedAt   *time.Time     `json:"usage_updated_at"`
+	Models           []AccountModel `json:"models" gorm:"serializer:json;type:text"`
+	ModelsUpdatedAt  *time.Time     `json:"models_updated_at"`
 }
 
 type AccountModel struct {
@@ -78,11 +81,12 @@ func AccountsInGroup(groupID int64) []string {
 	return emails
 }
 
-// UpsertAccount 写入或更新账号。
+// UpsertAccount 写入或更新账号。重新导入已有账号视为重新验证过：
+// 状态随导入结果覆盖，旧的失败原因一并清掉；所属分组不动。
 func UpsertAccount(a *Account) error {
 	return db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "email"}},
-		DoUpdates: clause.AssignmentColumns([]string{"org_uuid", "cookies", "status", "subscription_plan", "updated_at", "models", "models_updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"org_uuid", "cookies", "status", "last_error", "subscription_plan", "updated_at", "models", "models_updated_at"}),
 	}).Create(a).Error
 }
 
@@ -94,6 +98,28 @@ func UpdateAccount(email string, mutate func(*Account)) bool {
 	}
 	mutate(a)
 	return db.Omit("Usage", "UsageUpdatedAt").Save(a).Error == nil
+}
+
+// UpdateAccountsProxyGroup 把一批账号改到指定分组（0 = 不分组，回全局代理），
+// 返回实际更新的账号邮箱（按 ID 升序）。名单为空或库里一个都对不上时返回空。
+func UpdateAccountsProxyGroup(emails []string, groupID int64) []string {
+	if len(emails) == 0 {
+		return nil
+	}
+	res := db.Model(&Account{}).
+		Where("email IN ?", emails).
+		Updates(map[string]any{"proxy_group_id": groupID, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return nil
+	}
+	var updated []string
+	if err := db.Model(&Account{}).
+		Where("email IN ? AND proxy_group_id = ?", emails, groupID).
+		Order("id ASC").
+		Pluck("email", &updated).Error; err != nil {
+		return nil
+	}
+	return updated
 }
 
 // UpdateAccountUsage 只更新额度，避免与账号刷新互相覆盖。

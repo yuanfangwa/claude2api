@@ -132,22 +132,27 @@ func importAccounts(items []string) <-chan importResult {
 	return results
 }
 
-// AdminRefreshAccount 刷新账号。
+// AdminRefreshAccount 刷新账号。结局如实返回：被移除带原因，未发起检测（分组受限）
+// 标明"跳过"，失败原因在账号的 last_error 里——此前不论成败都只回账号，前端一律提示"已更新"。
 func AdminRefreshAccount(c *gin.Context) {
 	var body struct {
 		Email string `json:"email"`
 	}
 	_ = c.ShouldBindJSON(&body)
-	account, removed := service.RefreshAccount(strings.TrimSpace(body.Email))
-	if removed {
-		c.JSON(http.StatusOK, gin.H{"removed": 1})
+	outcome := service.RefreshAccountOutcome(strings.TrimSpace(body.Email))
+	if outcome.Removed {
+		c.JSON(http.StatusOK, gin.H{"removed": 1, "reason": service.ReasonSessionInvalid})
 		return
 	}
-	if account == nil {
+	if outcome.Account == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "账号不存在或缺少 sessionKey"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"account": service.PublicAccountView(account)})
+	result := gin.H{"account": service.PublicAccountView(outcome.Account)}
+	if outcome.Skipped != "" {
+		result["skipped"] = outcome.Skipped
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func AdminGetConfig(c *gin.Context) {

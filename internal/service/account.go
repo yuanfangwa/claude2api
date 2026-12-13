@@ -11,9 +11,11 @@ import (
 
 // PublicAccount 是前端账号视图。
 type PublicAccount struct {
-	Email            string                    `json:"email"`
-	OrgUUID          string                    `json:"org_uuid"`
-	Status           string                    `json:"status,omitempty"`
+	Email   string `json:"email"`
+	OrgUUID string `json:"org_uuid"`
+	Status  string `json:"status,omitempty"`
+	// LastError 是最近一次刷新的失败原因，状态不是 error/expired 时为空。
+	LastError        string                    `json:"last_error,omitempty"`
 	SubscriptionPlan string                    `json:"subscription_plan"`
 	ProxyGroupID     int64                     `json:"proxy_group_id"`
 	CreatedAt        time.Time                 `json:"created_at"`
@@ -52,6 +54,7 @@ func PublicAccountView(account *repository.Account) *PublicAccount {
 		Email:            account.Email,
 		OrgUUID:          account.OrgUUID,
 		Status:           account.Status,
+		LastError:        account.LastError,
 		SubscriptionPlan: account.SubscriptionPlan,
 		ProxyGroupID:     account.ProxyGroupID,
 		CreatedAt:        account.CreatedAt,
@@ -98,50 +101,6 @@ func recordAccountEvent(email, action, reason, source string) {
 	if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: email, Action: action, Reason: reason, Source: source}); err != nil {
 		slog.Warn("[账号审计] 写入失败", "email", email, "action", action, "err", err)
 	}
-}
-
-func RefreshAccount(email string) (*repository.Account, bool) {
-	account := repository.AccountByEmail(email)
-	sessionKey := SessionKey(account)
-	if sessionKey == "" {
-		return nil, false
-	}
-	// 出口分组受限的账号完全静默：刷新也不走该出口，避免从禁用地区访问上游。
-	if repository.BlockedProxyGroupIDs()[account.ProxyGroupID] {
-		slog.Info("[账号刷新] 出口分组受限，跳过刷新", "email", email, "group_id", account.ProxyGroupID)
-		return account, false
-	}
-
-	client := newCheckClient(sessionKey, ResolveAccountProxy(account.Email, account.ProxyGroupID), email)
-	info, err := client.GetUserInfo()
-	if repository.AccountByEmail(account.Email) == nil {
-		return nil, false
-	}
-	if err != nil || info == nil || info.Email == "" {
-		if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
-			if config.Get().RemoveInvalidAccount {
-				repository.DeleteAccount(account.Email)
-				recordAccountEvent(account.Email, "removed", "会话失效（上游返回 account_session_invalid）", "refresh")
-				slog.Warn("[账号刷新] 会话失效，已移除账号", "email", account.Email)
-				return nil, true
-			}
-			repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "expired" })
-			recordAccountEvent(account.Email, "expired", "会话失效，已标记过期（未开启自动移除）", "refresh")
-			return repository.AccountByEmail(account.Email), false
-		}
-		repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "error" })
-		recordAccountEvent(account.Email, "error", "刷新查询失败，保留账号", "refresh")
-		slog.Warn("[账号刷新] 查询失败，保留账号", "email", account.Email, "err", err)
-		return repository.AccountByEmail(account.Email), false
-	}
-
-	repository.UpdateAccount(account.Email, func(a *repository.Account) {
-		a.Email, a.OrgUUID, a.Status = info.Email, info.OrgUUID, "active"
-		a.SubscriptionPlan = info.SubscriptionPlan
-		now := time.Now().UTC()
-		a.Models, a.ModelsUpdatedAt = info.Models, &now
-	})
-	return repository.AccountByEmail(info.Email), false
 }
 
 // AccountModels 按套餐筛选目录；Free 仅开放 Sonnet 和 Haiku。

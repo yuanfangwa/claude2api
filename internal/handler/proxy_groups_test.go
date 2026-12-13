@@ -44,6 +44,9 @@ func setupGroupTest(t *testing.T) *gin.Engine {
 	r.POST("/api/proxy-groups/check-region", AdminCheckProxyGroupRegions)
 	r.POST("/api/proxy-groups/check-one", AdminCheckSingleProxyGroupRegion)
 	r.POST("/api/accounts/update", AdminUpdateAccountProxy)
+	r.POST("/api/accounts/batch-group", AdminBatchAssignGroup)
+	r.POST("/api/accounts/refresh", AdminRefreshAccount)
+	r.GET("/api/accounts", AdminAccounts)
 	return r
 }
 
