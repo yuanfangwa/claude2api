@@ -1,6 +1,9 @@
 package service
 
 import (
+	"net/http"
+	"os"
+	"strings"
 	"testing"
 
 	"claude2api/internal/config"
@@ -89,5 +92,78 @@ func TestMigrateLegacySubscriptionWithoutLegacyConfig(t *testing.T) {
 	MigrateLegacySubscription()
 	if got := repository.ListSubscriptions(); len(got) != 0 {
 		t.Fatalf("没有旧链接时不应凭空建订阅: %+v", got)
+	}
+}
+
+// writeLegacyMihomoConfig 模拟旧版上次同步留下的 mihomo 配置（节点表）。
+func writeLegacyMihomoConfig(t *testing.T, names ...string) {
+	t.Helper()
+	parsed, err := ParseClashSubscription([]byte(clashNodes(names...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := PlanMergedNodes([]SubscriptionSource{{Nodes: parsed}}, 40001, nil)
+	if err := WriteMihomoConfig(planned); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateLegacySubscriptionSeedsCache(t *testing.T) {
+	setupSyncTest(t)
+	config.Update(map[string]any{"subscription_url": "https://old.example.com/link?token=LEGACY-TOKEN"})
+	legacyManagedGroup(t, "香港 01", "socks5://127.0.0.1:40001")
+	legacyManagedGroup(t, "日本 02", "socks5://127.0.0.1:40002")
+	writeLegacyMihomoConfig(t, "香港 01", "日本 02")
+
+	MigrateLegacySubscription()
+
+	subs := repository.ListSubscriptions()
+	if len(subs) != 1 {
+		t.Fatalf("应迁入一条订阅: %+v", subs)
+	}
+	// 旧版没有逐订阅缓存：迁移时用现有的 mihomo 配置（上次同步写入的节点表）补一份，
+	// 内容就是上次同步的节点。
+	cached, ok := readSubscriptionCache(subs[0].ID)
+	if !ok {
+		t.Fatal("迁移应为迁入的订阅补一份缓存")
+	}
+	nodes, err := ParseClashSubscription(cached)
+	if err != nil || len(nodes) != 2 || nodes[0].Name != "香港 01" || nodes[1].Name != "日本 02" {
+		t.Fatalf("补的缓存应与上次同步的节点一致: %+v err=%v", nodes, err)
+	}
+	if info, err := os.Stat(subscriptionCachePath(subs[0].ID)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("缓存应仅属主可读: %v %v", info, err)
+	}
+}
+
+// 升级后的首次同步：旧订阅拉取失败、另一个订阅成功。旧订阅的节点来自迁移时补的缓存，
+// 它名下的分组必须原样可用——没有这份缓存的话，它的分组会因为"节点不在配置里"被全部标记受限。
+func TestSyncAfterMigrationKeepsLegacyGroupsWhenFetchFails(t *testing.T) {
+	setupMihomoSyncTest(t)
+	legacySource := serveSubscription(t, clashNodes("香港 01", "日本 02"))
+	config.Update(map[string]any{"subscription_url": legacySource.URL() + "/link?token=LEGACY-TOKEN"})
+	hk := legacyManagedGroup(t, "香港 01", "socks5://127.0.0.1:40001")
+	jp := legacyManagedGroup(t, "日本 02", "socks5://127.0.0.1:40002")
+	writeLegacyMihomoConfig(t, "香港 01", "日本 02")
+	MigrateLegacySubscription()
+	if _, err := CreateSubscription("机场B", serveSubscription(t, clashNodes("美国 03")).URL()); err != nil {
+		t.Fatal(err)
+	}
+
+	legacySource.set(http.StatusInternalServerError, "")
+	result := mustSync(t)
+	legacy := result.Subscriptions[0]
+	if legacy.Name != "" || !legacy.Cached || legacy.Nodes != 2 || !strings.Contains(legacy.Error, "500") {
+		t.Fatalf("旧订阅拉取失败时应沿用迁移补的缓存: %+v", legacy)
+	}
+	wantProxyURL := map[int64]string{hk.ID: "socks5://127.0.0.1:40001", jp.ID: "socks5://127.0.0.1:40002"}
+	for id, proxyURL := range wantProxyURL {
+		g, _ := repository.ProxyGroupByID(id)
+		if g.BlockedReason != "" || !g.Enabled || g.ProxyURL != proxyURL {
+			t.Fatalf("旧订阅名下的分组应保持可用、端口不变: %+v", g)
+		}
+	}
+	if result.Nodes != 3 || result.Stats != (MihomoSyncStats{Created: 1}) {
+		t.Fatalf("应为旧订阅的 2 个节点沿用 + 新订阅的 1 个节点建组: %+v", result)
 	}
 }
