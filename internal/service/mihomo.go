@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -93,7 +94,14 @@ type mihomoConfig struct {
 func GenerateMihomoConfig(nodes []MihomoNode) []byte {
 	conf := mihomoConfig{Mode: "rule", LogLevel: "info", IPv6: false}
 	for _, node := range nodes {
-		conf.Proxies = append(conf.Proxies, node.Def)
+		// 节点定义写进副本，并把名字对齐到配置内的唯一名：多订阅合并时订阅里的原始名可能重复。
+		// 不改传入的定义——它是订阅解析的结果，别名只属于这份配置。
+		def := maps.Clone(node.Def)
+		if def == nil {
+			def = map[string]any{}
+		}
+		def["name"] = node.Name
+		conf.Proxies = append(conf.Proxies, def)
 		conf.Listeners = append(conf.Listeners, mihomoListener{
 			Name:   "in-" + strconv.Itoa(node.Port),
 			Type:   "socks",
@@ -111,77 +119,12 @@ func GenerateMihomoConfig(nodes []MihomoNode) []byte {
 	return out
 }
 
-// MihomoSyncStats 记录一次组同步的统计。
+// MihomoSyncStats 记录一次组同步的统计（同步逻辑见 mihomo_merge.go）。
 type MihomoSyncStats struct {
 	Created  int `json:"created"`
 	Updated  int `json:"updated"`
 	Disabled int `json:"disabled"`
 	Blocked  int `json:"blocked"`
-}
-
-// SyncMihomoGroups 把订阅节点同步为出口分组（幂等）。节点的端口分配与名称初筛结果
-// 由 PlanMihomoNodes 给出。同步只维护受限状态，不动用户的启用开关：
-//   - 新节点建组；名称命中禁用地区且尚未实测的，建组即标记受限（可见，等实测纠正）；
-//   - 节点消失的组标记受限（不删除，账号绑定保留），节点回归时自动解除；
-//   - 实测得出的受限只能由实测解除，同步不触碰。
-func SyncMihomoGroups(nodes []MihomoNode) (MihomoSyncStats, error) {
-	stats := MihomoSyncStats{}
-	byNode := map[string]repository.ProxyGroup{}
-	for _, g := range repository.ListProxyGroups() {
-		if IsManagedGroup(g.Note) {
-			byNode[strings.TrimPrefix(g.Note, MihomoNotePrefix)] = g
-		}
-	}
-	live := map[string]bool{}
-	for _, node := range nodes {
-		live[node.Name] = true
-		nodeURL := "socks5://127.0.0.1:" + strconv.Itoa(node.Port)
-		existing, ok := byNode[node.Name]
-		if !ok {
-			created := repository.ProxyGroup{
-				Name:          uniqueProxyGroupName(node.Name),
-				ProxyURL:      nodeURL,
-				Enabled:       true,
-				Note:          MihomoNotePrefix + node.Name,
-				BlockedReason: nameBlockReason(node.Blocked, ""),
-			}
-			if err := repository.UpsertProxyGroup(&created); err != nil {
-				return stats, fmt.Errorf("新建分组 %s 失败: %w", node.Name, err)
-			}
-			if created.BlockedReason != "" {
-				stats.Blocked++
-			} else {
-				stats.Created++
-			}
-			continue
-		}
-		reason := syncReason(existing, node.Blocked)
-		if existing.ProxyURL == nodeURL && existing.BlockedReason == reason {
-			continue
-		}
-		if !repository.UpdateProxyGroup(existing.ID, func(x *repository.ProxyGroup) {
-			x.ProxyURL = nodeURL
-			x.BlockedReason = reason
-		}) {
-			return stats, fmt.Errorf("更新分组 %s 失败", existing.Name)
-		}
-		if existing.BlockedReason == "" && reason != "" {
-			stats.Blocked++
-		} else {
-			stats.Updated++
-		}
-	}
-	// 节点消失：标记受限而非删除，账号绑定保留；节点回归时上面的分支会自动解除。
-	for nodeName, g := range byNode {
-		if live[nodeName] || g.BlockedReason == nodeVanishedReason {
-			continue
-		}
-		if !repository.UpdateProxyGroup(g.ID, func(x *repository.ProxyGroup) { x.BlockedReason = nodeVanishedReason }) {
-			return stats, fmt.Errorf("标记分组 %s 受限失败", g.Name)
-		}
-		stats.Disabled++
-	}
-	return stats, nil
 }
 
 // syncReason 计算节点仍在订阅中时托管组应处的受限状态。

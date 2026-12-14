@@ -177,25 +177,22 @@ func nameTokens(s string) []string {
 // MihomoNode 是订阅节点及其端口分配。Blocked 非空表示节点名命中禁用地区（值为命中关键词）；
 // Def 是节点的原始定义，仅用于生成 mihomo 配置，不经接口输出（含节点凭证）。
 type MihomoNode struct {
+	// SubID 与 SubName 是节点所属的订阅；SubID 为 0 表示调用方没有订阅的概念（按单订阅使用）。
+	SubID   int64  `json:"-"`
+	SubName string `json:"-"`
+	// Node 是节点在订阅内的原始名，与 SubID 一起构成托管分组的身份。
+	Node string `json:"node"`
+	// Name 是节点在 mihomo 配置内的名字：多订阅合并时跨订阅重名会加后缀，只用于配置与日志。
 	Name    string         `json:"name"`
 	Port    int            `json:"port"`
 	Blocked string         `json:"blocked,omitempty"`
 	Def     map[string]any `json:"-"`
 }
 
-// PlanMihomoNodes 按订阅顺序分配端口（第 i 个节点用 portStart+i），并做节点名初筛。
-// 端口按原始下标分配：受限节点不会让其后节点的端口位移。
+// PlanMihomoNodes 是单个订阅的节点规划（没有订阅归属）：按顺序分配端口（第 i 个节点用
+// portStart+i），并做节点名初筛。多订阅合并走 PlanMergedNodes。
 func PlanMihomoNodes(nodes []ClashNode, portStart int, blockedKeywords []string) []MihomoNode {
-	planned := make([]MihomoNode, 0, len(nodes))
-	for i, node := range nodes {
-		planned = append(planned, MihomoNode{
-			Name:    node.Name,
-			Port:    portStart + i,
-			Blocked: MatchRegionKeyword(node.Name, blockedKeywords),
-			Def:     node.Def,
-		})
-	}
-	return planned
+	return PlanMergedNodes([]SubscriptionSource{{Nodes: nodes}}, portStart, blockedKeywords)
 }
 
 // RegionInfo 是单个分组的地区检测结果。

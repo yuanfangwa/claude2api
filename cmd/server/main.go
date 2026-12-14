@@ -16,6 +16,8 @@ func main() {
 		return
 	}
 	defer repository.CloseDB()
+	// 旧版配置里的单个订阅迁进订阅表：升级后原有的托管分组与账号绑定照常可用。
+	service.MigrateLegacySubscription()
 	service.StartAccountStatusMonitor()
 	// 定时复测各出口地区：机场出口会变，受限状态需要跟随。
 	service.StartRegionCheckLoop()

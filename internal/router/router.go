@@ -51,6 +51,11 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/accounts/update", handler.AdminUpdateAccountProxy)
 	admin.POST("/accounts/batch-group", handler.AdminBatchAssignGroup)
 
+	admin.GET("/subscriptions", handler.AdminListSubscriptions)
+	admin.POST("/subscriptions/create", handler.AdminCreateSubscription)
+	admin.POST("/subscriptions/update", handler.AdminUpdateSubscription)
+	admin.POST("/subscriptions/delete", handler.AdminDeleteSubscription)
+
 	admin.GET("/mihomo/status", handler.AdminMihomoStatus)
 	admin.POST("/mihomo/sync", handler.AdminMihomoSync)
 	admin.POST("/mihomo/stop", handler.AdminMihomoStop)

@@ -30,6 +30,9 @@ type ProxyGroup struct {
 	ProbeOK        bool   `json:"probe_ok"`
 	ProbeLatencyMs int64  `json:"probe_latency_ms" gorm:"not null;default:0"`
 	ProbeAt        string `json:"probe_at" gorm:"not null;default:''"`
+	// SubscriptionID 是托管分组所属的订阅；与备注里的节点名一起构成托管分组的身份
+	// （多个订阅可能有同名节点）。0 表示没有订阅归属：非托管组，或尚未迁移的旧托管组。
+	SubscriptionID int64 `json:"subscription_id" gorm:"not null;default:0"`
 }
 
 // TableName 指定表名。

@@ -31,8 +31,10 @@ type Settings struct {
 	MaxChatHistoryLength       int    `json:"max_chat_history_length" yaml:"max_history_length"`
 	RemoveInvalidAccount       bool   `json:"remove_invalid_account" yaml:"remove_invalid_account"`
 	DetailedAPILog             bool   `json:"detailed_api_log" yaml:"detailed_api_log"`
-	// SubscriptionURL 是机场 clash 格式订阅链接（含 token，敏感：脱敏展示）。
-	SubscriptionURL string `json:"subscription_url" yaml:"subscription_url"`
+	// SubscriptionURL 是旧版（单订阅）保存在配置文件里的机场订阅链接。订阅现已改用订阅表，
+	// 这个字段只留作启动迁移的来源（见 service.MigrateLegacySubscription）：不进接口响应，
+	// 迁移后会被清空。
+	SubscriptionURL string `json:"-" yaml:"subscription_url"`
 	// MihomoPortStart 是内置 mihomo 为每个订阅节点开的本地 socks 端口起点。
 	MihomoPortStart int `json:"mihomo_port_start" yaml:"mihomo_port_start"`
 	// BlockedRegions 是禁用地区关键词（逗号分隔）：用于尚未实测的节点名初筛，以及在
