@@ -85,7 +85,6 @@ let pageSize = 10;
 
 const CONFIG_FIELDS = [
   "proxy",
-  "subscription_url",
   "blocked_regions",
   "retry_count",
   "max_chat_history_length",
@@ -119,7 +118,12 @@ async function api(path, method = "GET", body = null, stream = false) {
   }
   if (stream && res.ok) return res;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    // 响应体随错误带给调用方：个别失败会附带结构化信息（如同步失败时逐订阅的原因）。
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -1390,7 +1394,7 @@ function fillGroupSelect(select, { value = 0, globalLabel = "全局（不分组�
 }
 
 async function refreshProxiesPage() {
-  // 组列表、配置（回填脱敏订阅地址）与托管状态并行加载。
+  // 组列表、配置与托管状态（含订阅列表）并行加载。
   await Promise.all([loadProxyGroups(), loadConfig(), loadMihomoStatus()]);
   renderProxyGroups();
 }
@@ -1462,10 +1466,15 @@ function groupNoteText(g) {
 }
 
 let MIHOMO = null;
+let SUBSCRIPTIONS = [];
+// 订阅表单正在编辑的订阅 ID；null 表示处于"添加订阅"状态。
+let editingSubId = null;
 
 async function loadMihomoStatus() {
   try {
-    MIHOMO = await api("/api/mihomo/status");
+    const [status, list] = await Promise.all([api("/api/mihomo/status"), api("/api/subscriptions")]);
+    MIHOMO = status;
+    SUBSCRIPTIONS = list.subscriptions || [];
   } catch (e) {
     MIHOMO = null;
   }
@@ -1485,23 +1494,114 @@ function renderMihomoStatus() {
   }
   state.textContent = MIHOMO.running ? "运行中" : "已停止";
   state.className = `badge ${MIHOMO.running ? "active" : "unknown"}`;
-  sub.textContent = MIHOMO.configured ? MIHOMO.subscription_masked : "未配置";
+  sub.textContent = MIHOMO.configured ? `${MIHOMO.subscriptions} 个订阅` : "尚未添加订阅";
   port.textContent = MIHOMO.port_start ? `端口起点 ${MIHOMO.port_start}` : "";
+  renderSubscriptions();
 }
 
-async function saveMihomoSubscription() {
-  const btn = $("#btn-mihomo-save");
+// subscriptionLabel 是提示文案里对订阅的称呼：有名字用名字；没名字用脱敏地址——
+// 界面不展示订阅 ID，地址才是用户能在列表里对上的东西。
+function subscriptionLabel(s) {
+  if (s.name) return `订阅「${s.name}」`;
+  return s.url_masked ? `未命名订阅（${s.url_masked}）` : "未命名订阅";
+}
+
+function renderSubscriptions() {
+  const body = $("#subscription-body");
+  if (!SUBSCRIPTIONS.length) {
+    body.innerHTML = `<tr><td colspan="5" class="empty">还没有订阅：在下方添加机场的 clash 订阅链接</td></tr>`;
+    return;
+  }
+  // 订阅名与地址来自用户输入，不可信：一律转义。
+  body.innerHTML = SUBSCRIPTIONS.map(
+    (s) => `<tr>
+      <td>${esc(s.name || "（未命名）")}</td>
+      <td class="mono">${esc(s.url_masked)}</td>
+      <td>${s.nodes ? `${s.nodes} 个` : "—"}</td>
+      <td>${s.synced_at ? esc(fmtTime(s.synced_at)) : "尚未同步"}</td>
+      <td class="sub-actions">
+        <button class="btn-link" data-sub-edit="${Number(s.id)}">编辑</button>
+        <button class="btn-link sub-delete" data-sub-delete="${Number(s.id)}">删除</button>
+      </td>
+    </tr>`,
+  ).join("");
+}
+
+// 订阅表单在"添加"与"编辑"之间复用：编辑时带入名称，地址只显示脱敏值。
+function renderSubscriptionForm() {
+  const editing = SUBSCRIPTIONS.find((s) => s.id === editingSubId) || null;
+  if (!editing) editingSubId = null;
+  $("#sub-name").value = editing ? editing.name : "";
+  $("#sub-url").value = editing ? editing.url_masked : "";
+  $("#btn-subscription-save").textContent = editing ? "保存修改" : "添加订阅";
+  $("#btn-subscription-cancel").classList.toggle("hidden", !editing);
+  $("#sub-form-hint").textContent = editing
+    ? "地址保持脱敏值或留空 = 不修改；填入明文新地址才会更新，旧地址的缓存会一并清掉。改名会同步到它名下自动命名的分组。"
+    : "给订阅起名后，它的节点分组会以「订阅名 · 节点名」命名；不起名则直接用节点名。订阅地址含 token，保存后只显示脱敏值。";
+}
+
+async function saveSubscription() {
+  const btn = $("#btn-subscription-save");
+  const adding = editingSubId === null;
+  const name = $("#sub-name").value.trim();
+  const url = $("#sub-url").value.trim();
   btn.disabled = true;
   try {
-    // 只提交订阅字段（config 为按 key 的 patch）；脱敏串或空串 = 后端保持现值。
-    await api("/api/config", "POST", { subscription_url: $("#cfg-subscription_url").value.trim() });
-    showMsg("订阅已保存", "ok");
-    await Promise.all([loadConfig(), loadMihomoStatus()]);
+    if (adding) {
+      if (!url) {
+        showMsg("请填写订阅地址", "err");
+        return;
+      }
+      const data = await api("/api/subscriptions/create", "POST", { name, url });
+      showMsg(`已添加${subscriptionLabel(data.subscription)}，点击“同步订阅”并入它的节点`, "ok");
+    } else {
+      // 后端按脱敏语义处理地址：回传脱敏串或空串 = 不修改。
+      await api("/api/subscriptions/update", "POST", { id: editingSubId, name, url });
+      showMsg("订阅已更新", "ok");
+    }
+    editingSubId = null;
+    // 改名会带动分组名，订阅列表与分组列表一起刷新。
+    await Promise.all([loadMihomoStatus(), loadProxyGroups()]);
+    renderProxyGroups();
+    renderSubscriptionForm();
   } catch (e) {
-    showMsg("保存订阅失败: " + e.message, "err");
+    showMsg((adding ? "添加订阅失败: " : "保存订阅失败: ") + e.message, "err");
   } finally {
     btn.disabled = false;
   }
+}
+
+function cancelSubscriptionEdit() {
+  editingSubId = null;
+  renderSubscriptionForm();
+}
+
+async function deleteSubscription(id) {
+  const target = SUBSCRIPTIONS.find((s) => s.id === id);
+  if (!target) return;
+  const ok = await confirmDialog(
+    `确认删除${subscriptionLabel(target)}？它名下的托管分组会保留并标记受限，账号绑定不变。`,
+    { title: "删除订阅", okText: "确认删除" },
+  );
+  if (!ok) return;
+  try {
+    const data = await api("/api/subscriptions/delete", "POST", { id });
+    showMsg(data.marked > 0 ? `已删除订阅，它的 ${data.marked} 个托管分组已标记受限` : "已删除订阅", "ok");
+    if (editingSubId === id) editingSubId = null;
+    await Promise.all([loadMihomoStatus(), loadProxyGroups()]);
+    renderProxyGroups();
+    renderSubscriptionForm();
+  } catch (e) {
+    showMsg("删除订阅失败: " + e.message, "err");
+  }
+}
+
+// subscriptionIssueLines 把一个订阅的同步结局转成需要提示的问题；一切正常时没有内容。
+function subscriptionIssueLines(s) {
+  const label = subscriptionLabel(s);
+  if (s.error && s.cached) return [`${label}拉取失败，沿用上次的 ${s.nodes} 个节点：${s.error}`];
+  if (s.error) return [`${label}拉取失败，本次未并入它的节点：${s.error}`];
+  return s.skipped > 0 ? [`${label}有 ${s.skipped} 个节点无法被 mihomo 加载，已跳过`] : [];
 }
 
 function refreshProxyGroupsView() {
@@ -1519,6 +1619,18 @@ function scheduleRegionRefresh() {
   ];
 }
 
+// renderSyncWarnings 把同步后需要留意的问题逐行写进面板的提示框；没有问题就收起。
+// 订阅名、节点名与错误信息都不可信：一律走 textContent。
+function renderSyncWarnings(lines) {
+  const warnBox = $("#mihomo-warning");
+  warnBox.textContent = "";
+  lines.forEach((line, i) => {
+    if (i > 0) warnBox.appendChild(document.createElement("br"));
+    warnBox.appendChild(document.createTextNode(line));
+  });
+  warnBox.classList.toggle("hidden", lines.length === 0);
+}
+
 async function syncMihomo() {
   const btn = $("#btn-mihomo-sync");
   btn.disabled = true;
@@ -1532,29 +1644,25 @@ async function syncMihomo() {
     const skipped = data.skipped || [];
     if (skipped.length > 0) msg += `，跳过 ${skipped.length} 个无法加载的节点`;
     showMsg(msg, "ok");
-    // warning（启动失败）与 skipped（节点被剔除）可并存，两段文字换行拼接不互相覆盖。
-    const skippedText = skipped.length
-      ? `以下节点无法被 mihomo 加载，已跳过（其余节点正常）：${skipped.join("、")}`
-      : "";
-    const warnBox = $("#mihomo-warning");
-    if (data.warning || skippedText) {
-      // 节点名来自订阅，不可信：一律走 textContent，不拼 innerHTML。
-      warnBox.textContent = "";
-      if (data.warning) {
-        warnBox.appendChild(document.createTextNode(`分组已同步但 mihomo 启动失败：${data.warning}`));
-        warnBox.appendChild(document.createElement("br"));
-      }
-      if (skippedText) warnBox.appendChild(document.createTextNode(skippedText));
-      warnBox.classList.remove("hidden");
-    }
+    // 启动失败、逐订阅的问题（拉取失败沿用上次节点 / 本次未并入 / 有节点被剔除）与被剔除的
+    // 节点清单可并存，各占一行。
+    renderSyncWarnings([
+      ...(data.warning ? [`分组已同步但 mihomo 启动失败：${data.warning}`] : []),
+      ...(data.subscriptions || []).flatMap(subscriptionIssueLines),
+      ...(skipped.length ? [`以下节点无法被 mihomo 加载，已跳过（其余节点正常）：${skipped.join("、")}`] : []),
+    ]);
     await Promise.all([loadMihomoStatus(), loadProxyGroups(), loadConfig()]);
     renderProxyGroups();
+    renderSubscriptionForm();
     if (data.started) {
       scheduleRegionRefresh();
       setTimeout(() => showMsg("出口地区检测将在数秒后自动完成", "ok"), 3300);
     }
   } catch (e) {
     showMsg("同步订阅失败: " + e.message, "err");
+    // 全部订阅都没拿到节点时，响应里带着每个订阅各自的失败原因：在面板里逐条列出——
+    // 简讯一闪而过，多条原因读不完。其余失败没有附带信息，提示框保持收起。
+    renderSyncWarnings(((e.data && e.data.subscriptions) || []).flatMap(subscriptionIssueLines));
   } finally {
     btn.disabled = false;
     btn.textContent = "同步订阅";
@@ -2360,7 +2468,25 @@ $("#key-edit-mask").addEventListener("click", (e) => {
 
 $("#btn-group-create").addEventListener("click", () => openProxyGroupModal(null));
 $("#btn-group-distribute").addEventListener("click", openDistribute);
-$("#btn-mihomo-save").addEventListener("click", saveMihomoSubscription);
+$("#btn-subscription-save").addEventListener("click", saveSubscription);
+$("#btn-subscription-cancel").addEventListener("click", cancelSubscriptionEdit);
+for (const id of ["#sub-name", "#sub-url"]) {
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") saveSubscription();
+  });
+}
+// 订阅列表里的"编辑 / 删除"是动态生成的按钮，用事件委托。
+$("#subscription-body").addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-sub-edit]");
+  if (edit) {
+    editingSubId = Number(edit.dataset.subEdit);
+    renderSubscriptionForm();
+    $("#sub-name").focus();
+    return;
+  }
+  const del = e.target.closest("[data-sub-delete]");
+  if (del) deleteSubscription(Number(del.dataset.subDelete));
+});
 $("#btn-mihomo-sync").addEventListener("click", syncMihomo);
 $("#btn-mihomo-stop").addEventListener("click", stopMihomo);
 $("#btn-blocked-regions-save").addEventListener("click", saveBlockedRegions);

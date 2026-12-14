@@ -281,22 +281,53 @@
     "不绑定": "None",
     // mihomo airport hosting
     "机场托管": "Mihomo hosting",
-    "内置 mihomo 托管机场订阅：解析 clash 订阅节点为托管分组的代理出口，自动端口监听与健康探测。填写订阅地址后点击“同步订阅”。": "Built-in mihomo hosts your airport subscription: clash subscription nodes become managed group proxy exits, with automatic port listeners and health probes. Fill in the subscription URL and click “Sync subscription”.",
-    "机场订阅地址": "Subscription URL",
-    "留空或保持脱敏值 = 不修改；填入明文新地址才会更新。": "Leave empty or keep the masked value to keep it unchanged; only a new plain URL takes effect.",
-    "保存订阅": "Save subscription",
+    // 订阅列表：添加 / 编辑 / 删除，以及同步结果里逐订阅的提示。
+    "名称（可选，如：机场A）": "Name (optional, e.g. Airport A)",
+    "添加订阅": "Add subscription",
+    "保存修改": "Save changes",
+    "订阅地址": "Subscription URL",
+    "节点": "Nodes",
+    "上次拉取": "Last fetch",
+    "尚未添加订阅": "No subscriptions yet",
+    "（未命名）": "(unnamed)",
+    "未命名订阅": "Unnamed subscription",
+    "尚未同步": "Not synced yet",
+    "还没有订阅：在下方添加机场的 clash 订阅链接": "No subscriptions yet: add an airport's clash subscription below",
+    "给订阅起名后，它的节点分组会以「订阅名 · 节点名」命名；不起名则直接用节点名。订阅地址含 token，保存后只显示脱敏值。": "Named subscriptions get groups called \"Subscription · Node\"; unnamed ones use the node name directly. Subscription URLs contain a token and are shown masked once saved.",
+    "地址保持脱敏值或留空 = 不修改；填入明文新地址才会更新，旧地址的缓存会一并清掉。改名会同步到它名下自动命名的分组。": "Keep the masked URL or leave it empty to keep it unchanged; only a new plain URL takes effect and clears the previous URL's cache. Renaming also renames its automatically named groups.",
+    "订阅已更新": "Subscription updated",
+    // 全部订阅都没拿到节点：接口只回这一句，各订阅的原因在面板里逐条列出。
+    "全部订阅都拉取失败，未做改动": "Every subscription failed to fetch; nothing was changed",
+    "请填写订阅地址": "Enter a subscription URL",
+    "删除订阅": "Delete subscription",
+    "已删除订阅": "Subscription deleted",
+    // 订阅与同步链路的后端文案（校验、拉取、校验配置、启动进程的失败原因）。
+    "订阅地址无效：需为 http:// 或 https:// 开头的完整链接": "Invalid subscription URL: must be a complete link starting with http:// or https://",
+    "订阅地址无效": "Invalid subscription URL",
+    "已有同名订阅，请换一个名称": "A subscription with this name already exists; choose another name",
+    "订阅名称最多 40 个字符": "Subscription names are limited to 40 characters",
+    "订阅不存在": "Subscription not found",
+    "订阅中没有可用节点（proxies 为空或节点缺名称），请使用机场的 clash 订阅链接": "The subscription has no usable nodes (proxies is empty or nodes lack names); use the airport's clash subscription link",
+    "机场可能要求 clash UA、校验订阅 token 或限制来源地址": "the airport may require the clash user agent, a valid subscription token, or a whitelisted source address",
+    "容器内未找到 mihomo 二进制": "mihomo binary not found in the container",
+    "订阅中的节点都无法被内置 mihomo 加载，未应用": "None of the subscription's nodes can be loaded by the built-in mihomo; nothing was applied",
+    "生成的 mihomo 配置未通过校验，已取消同步（现有配置与进程未改动）": "The generated mihomo config failed validation; sync cancelled (existing config and process untouched)",
+    "mihomo 配置不存在，请先同步订阅": "mihomo config does not exist; sync subscriptions first",
+    "mihomo 配置校验超时": "Timed out validating the mihomo config",
+    "mihomo 启动后立即退出，详见 data/mihomo/mihomo.log": "mihomo exited immediately after starting; see data/mihomo/mihomo.log",
+    "请先添加机场订阅（clash 格式）": "Add an airport subscription (clash format) first",
+    "同步正在进行，请稍后再试": "A sync is already running; try again shortly",
+    "内置 mihomo 托管机场订阅：把各订阅的 clash 节点合并成托管分组的代理出口，自动端口监听与健康探测。添加订阅后点击“同步订阅”。": "Built-in mihomo hosts your airport subscriptions: nodes from every subscription are merged into managed proxy groups, with automatic port listeners and health probes. Add a subscription, then click \"Sync subscription\".",
     "同步订阅": "Sync subscription",
     "同步中…": "Syncing…",
     "停止": "Stop",
     "运行中": "Running",
     "已停止": "Stopped",
-    "未配置": "Not configured",
     // 出口连通性指示点（最近一次经该组代理的出口探测结果）。
     "出口连通": "Exit reachable",
     "最近一次检测：出口不通": "Last test: exit unreachable",
     "检测": "Test",
     "托管": "Managed",
-    "订阅已保存": "Subscription saved",
     "已停止机场托管": "Mihomo hosting stopped",
     "停止机场托管": "Stop mihomo hosting",
     "确认停止": "Confirm stop",
@@ -567,6 +598,17 @@
     "删除分组失败": "Failed to delete group",
     "均分失败": "Distribute failed",
     "保存订阅失败": "Failed to save subscription",
+    "添加订阅失败": "Failed to add subscription",
+    "拉取订阅失败": "Failed to fetch subscription",
+    "读取订阅失败": "Failed to read subscription",
+    "应用同步结果失败": "Failed to apply the sync result",
+    "创建 mihomo 目录失败": "Failed to create the mihomo directory",
+    "启动 mihomo 失败": "Failed to start mihomo",
+    // 应用同步结果前先用 mihomo -t 校验配置，这一步的失败原因会带出系统或 mihomo 的输出。
+    "创建校验目录失败": "Failed to create the validation directory",
+    "写入校验配置失败": "Failed to write the validation config",
+    "mihomo 配置校验未通过": "mihomo config failed validation",
+    "删除订阅失败": "Failed to delete subscription",
     "同步订阅失败": "Subscription sync failed",
     "停止机场托管失败": "Failed to stop mihomo hosting",
     "保存禁用地区失败": "Failed to save blocked regions",
@@ -587,6 +629,11 @@
   // ----------------------------------------------------------------- regex
   const N = "(\\d[\\d,]*)";
   const pl = (count, word) => `${count} ${word}${count === "1" ? "" : "s"}`;
+  // 英文里订阅的称呼落在句首，首字母要大写（"Subscription "x": fetch failed"）。
+  const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+  // 订阅在提示里的称呼（用非捕获括号，需要取出整条称呼的句子自己加括号）：有名的带名字，
+  // 无名的带脱敏地址。
+  const SUB_LABEL = "(?:订阅「.+」|未命名订阅（.+）|未命名订阅)";
   // 刷新汇总里的原因清单："连接被中断 4 个、出口超时 2 个" → "Connection dropped ×4, Exit timed out ×2"
   const reasonList = (text) =>
     text
@@ -667,6 +714,28 @@
     [/^预案计算失败: (.+)$/, (m) => `Failed to compute the plan: ${t(m[1])}`],
     [/^均分完成：调整 (\d+) 个账号$/, (m) => `Distribute complete: ${pl(m[1], "account")} adjusted`],
     [/^均分完成：调整 (\d+) 个账号，(\d+) 个在全局代理$/, (m) => `Distribute complete: ${pl(m[1], "account")} adjusted, ${m[2]} on the global proxy`],
+    // 订阅列表与逐订阅的同步提示。订阅的称呼有两种：有名的「订阅「x」」与无名的
+    // 「未命名订阅（脱敏地址）」；里面的名字和地址是用户数据，整条称呼翻译后原样带入。
+    [/^(\d+) 个订阅$/, (m) => `${m[1]} subscription${m[1] === "1" ? "" : "s"}`],
+    [/^(\d+) 个$/, (m) => `${m[1]}`],
+    // 以称呼开头的整句要排在"称呼本身"的规则前面：称呼规则括号里的 .+ 是贪婪的，
+    // 失败原因自己又以"）"结尾时（如 403 的提示后缀），它会把整句吞掉。
+    [new RegExp(`^(${SUB_LABEL})拉取失败，沿用上次的 (\\d+) 个节点：(.+)$`), (m) => `${cap(t(m[1]))}: fetch failed; using its ${m[2]} nodes from the last successful fetch: ${t(m[3])}`],
+    [new RegExp(`^(${SUB_LABEL})拉取失败，本次未并入它的节点：(.+)$`), (m) => `${cap(t(m[1]))}: fetch failed; its nodes were not merged this time: ${t(m[2])}`],
+    [new RegExp(`^(${SUB_LABEL})有 (\\d+) 个节点无法被 mihomo 加载，已跳过$`), (m) => `${cap(t(m[1]))}: ${pl(m[2], "node")} could not be loaded by mihomo and ${m[2] === "1" ? "was" : "were"} skipped`],
+    [/^订阅「(.+)」$/, (m) => `subscription "${m[1]}"`],
+    [/^未命名订阅（(.+)）$/, (m) => `unnamed subscription (${m[1]})`],
+    [new RegExp(`^已添加(${SUB_LABEL})，点击“同步订阅”并入它的节点$`), (m) => `Added ${t(m[1])}. Click "Sync subscription" to merge its nodes`],
+    [/^已删除订阅，它的 (\d+) 个托管分组已标记受限$/, (m) => `Subscription deleted; its ${pl(m[1], "managed group")} ${m[1] === "1" ? "was" : "were"} marked blocked`],
+    [new RegExp(`^确认删除(${SUB_LABEL})？它名下的托管分组会保留并标记受限，账号绑定不变。$`), (m) => `Delete ${t(m[1])}? Its managed groups are kept and marked blocked; account bindings stay unchanged.`],
+    // 拉取与分组同步的失败原因。
+    [/^订阅返回状态 (\d+)（(.+)）$/, (m) => `Subscription returned HTTP ${m[1]} (${t(m[2])})`],
+    [/^订阅返回状态 (\d+)$/, (m) => `Subscription returned HTTP ${m[1]}`],
+    [/^订阅不是有效的 clash 格式: (.+)$/, (m) => `Not a valid clash subscription: ${m[1]}`],
+    // 建组失败会带出数据库原因（"新建分组 x 失败: …"）；分组名是订阅里的节点名，原样保留。
+    [/^新建分组 (.+) 失败(?:: (.*))?$/, (m) => `Failed to create group "${m[1]}"${m[2] ? `: ${t(m[2])}` : ""}`],
+    [/^更新分组 (.+) 失败(?:: (.*))?$/, (m) => `Failed to update group "${m[1]}"${m[2] ? `: ${t(m[2])}` : ""}`],
+    [/^标记分组 (.+) 受限失败(?:: (.*))?$/, (m) => `Failed to mark group "${m[1]}" as blocked${m[2] ? `: ${t(m[2])}` : ""}`],
     [/^端口起点 (\d+)$/, (m) => `Port base ${m[1]}`],
     [/^同步完成：共 (\d+) 个节点，新增 (\d+)，更新 (\d+)，禁用 (\d+)$/, (m) => `Sync complete: ${m[1]} nodes, ${m[2]} created, ${m[3]} updated, ${m[4]} disabled`],
     [/^分组已同步但 mihomo 启动失败：(.+)$/, (m) => `Groups synced but mihomo failed to start: ${t(m[1])}`],

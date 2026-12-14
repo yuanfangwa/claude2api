@@ -2164,6 +2164,66 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   color: var(--muted);
   font-size: 12px;
 }
+/* 订阅列表：多个机场订阅合并成一份出口池。固定列宽，地址列吃掉剩余宽度并在列内断行。 */
+.sub-table-area {
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.sub-table {
+  width: 100%;
+  min-width: 640px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.sub-table th {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sub-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.sub-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.sub-table tbody tr:hover {
+  background: var(--hover);
+}
+.sub-table .col-name { width: 180px; }
+.sub-table .col-nodes { width: 84px; white-space: nowrap; }
+.sub-table .col-synced { width: 176px; white-space: nowrap; color: var(--muted); }
+.sub-table .col-actions { width: 112px; white-space: nowrap; }
+/* 操作列必须是普通单元格才会随行高撑满（td 上用 flex 会让它比同行其他列矮一截，分隔线错位）；
+   两个按钮的间距靠外边距，加上标签之间的空白约 12px。 */
+.sub-actions .btn-link + .btn-link {
+  margin-left: 8px;
+}
+.sub-delete {
+  color: var(--err);
+}
+/* 添加 / 编辑订阅的表单行 */
+.sub-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.sub-form .inp {
+  flex: 1 1 240px;
+}
+#sub-name {
+  flex: 0 1 260px;
+}
 .mihomo-buttons {
   display: flex;
   flex-wrap: wrap;

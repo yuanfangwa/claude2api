@@ -304,19 +304,37 @@
           <div class="form-block" style="margin-bottom: 20px">
             <div class="block-title">机场托管</div>
             <p class="block-desc">
-              内置 mihomo 托管机场订阅：解析 clash 订阅节点为托管分组的代理出口，自动端口监听与健康探测。填写订阅地址后点击“同步订阅”。
+              内置 mihomo 托管机场订阅：把各订阅的 clash 节点合并成托管分组的代理出口，自动端口监听与健康探测。添加订阅后点击“同步订阅”。
             </p>
             <div class="mihomo-status">
               <span class="badge unknown" id="mihomo-state">加载中…</span>
-              <span id="mihomo-subscription">未配置</span>
+              <span id="mihomo-subscription"></span>
               <span id="mihomo-port"></span>
             </div>
+            <div class="sub-table-area">
+              <table class="sub-table">
+                <thead>
+                  <tr>
+                    <th class="col-name">名称</th>
+                    <th>订阅地址</th>
+                    <th class="col-nodes">节点</th>
+                    <th class="col-synced">上次拉取</th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="subscription-body">
+                  <tr><td colspan="5" class="empty">加载中…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="sub-form">
+              <input id="sub-name" type="text" class="inp" maxlength="40" placeholder="名称（可选，如：机场A）" autocomplete="off" />
+              <input id="sub-url" type="text" class="inp mono" placeholder="https://sub.example.com/link?token=xxxx" autocomplete="off" />
+              <button id="btn-subscription-save" class="btn">添加订阅</button>
+              <button id="btn-subscription-cancel" class="btn hidden">取消</button>
+            </div>
+            <p class="cfg-hint" id="sub-form-hint">给订阅起名后，它的节点分组会以「订阅名 · 节点名」命名；不起名则直接用节点名。订阅地址含 token，保存后只显示脱敏值。</p>
             <div class="settings-grid">
-              <label class="field">
-                机场订阅地址
-                <input id="cfg-subscription_url" type="text" class="inp mono" placeholder="https://sub.example.com/link?token=xxxx" autocomplete="off" />
-                <span class="cfg-hint">留空或保持脱敏值 = 不修改；填入明文新地址才会更新。</span>
-              </label>
               <label class="field">
                 禁用地区
                 <input id="cfg-blocked_regions" type="text" class="inp" placeholder="如：中国大陆,CN,香港,HK,台湾,TW" autocomplete="off" />
@@ -326,7 +344,6 @@
             </div>
             <p class="cfg-hint mihomo-warning hidden" id="mihomo-warning" role="alert"></p>
             <div class="mihomo-buttons">
-              <button id="btn-mihomo-save" class="btn">保存订阅</button>
               <button id="btn-blocked-regions-save" class="btn">保存地区</button>
               <button id="btn-region-check" class="btn">检测出口地区</button>
               <button id="btn-mihomo-sync" class="btn btn-primary">同步订阅</button>
