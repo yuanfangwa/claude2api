@@ -67,6 +67,10 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
       controlInput: null,
       copyClassesToDropdown: false,
       onDelete: () => false,
+      // TomSelect 默认只渲染前 50 个选项（maxOptions: 50），而下面去掉了搜索框，其余选项
+      // 既翻不到也搜不到：分组超过 49 个后，排在最后的新建分组就从改组下拉里消失。不设上限，
+      // 长列表靠样式里的 max-height 滚动。
+      maxOptions: null,
       // 弹窗体内的下拉 portal 到 body：弹窗体带 overflow-y:auto，原地展开的下拉会被
       // 裁剪到只剩一部分（改组弹窗实测）。表格页的下拉不受裁剪影响，保持原地展开。
       ...(select.closest(".modal-mask") ? { dropdownParent: "body" } : {}),
