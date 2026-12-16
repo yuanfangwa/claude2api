@@ -163,8 +163,8 @@ func TestDeleteSubscriptionCascade(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		email  string
-		group  int64
+		email string
+		group int64
 	}{
 		{"cascaded@x.com", mA.ID},
 		{"manual@x.com", manual.ID},
