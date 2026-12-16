@@ -165,6 +165,52 @@ func AdminDeleteProxyGroup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+// maxBatchDeleteGroups 是一次批量删除的分组数上限，防误操作一次清掉全部分组。
+const maxBatchDeleteGroups = 100
+
+// AdminBatchDeleteProxyGroups 批量删除分组：逐组走单删事务（组内账号回全局代理），
+// 与前端多选批量清理孤儿组配套。缺失的 ID 静默跳过——另一请求可能已把组删掉；
+// 客户端重建统一做一次，避免重复失效。
+func AdminBatchDeleteProxyGroups(c *gin.Context) {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	if len(body.IDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先选择要删除的分组"})
+		return
+	}
+	if len(body.IDs) > maxBatchDeleteGroups {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("一次最多删除 %d 个分组", maxBatchDeleteGroups)})
+		return
+	}
+	emails := map[string]bool{}
+	deleted := 0
+	for _, id := range body.IDs {
+		if _, ok := repository.ProxyGroupByID(id); !ok {
+			continue
+		}
+		for _, email := range repository.AccountsInGroup(id) {
+			emails[email] = true
+		}
+		if err := repository.DeleteProxyGroup(id); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "删除失败"})
+			return
+		}
+		deleted++
+	}
+	affected := make([]string, 0, len(emails))
+	for email := range emails {
+		affected = append(affected, email)
+	}
+	service.InvalidateAccountClients(affected)
+	slog.Info("[代理分组] 批量删除分组", "count", deleted, "accounts", len(affected))
+	c.JSON(http.StatusOK, gin.H{"ok": true, "deleted": deleted, "accounts_reset": len(affected)})
+}
+
 // distributeRequest 是均分的公共参数：上限、模式（rebalance=全部重新均衡）与排除的分组。
 type distributeRequest struct {
 	MaxPerGroup int     `json:"max_per_group"`

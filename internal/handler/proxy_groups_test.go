@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ func setupGroupTest(t *testing.T) *gin.Engine {
 	r.POST("/api/proxy-groups/create", AdminCreateProxyGroup)
 	r.POST("/api/proxy-groups/update", AdminUpdateProxyGroup)
 	r.POST("/api/proxy-groups/delete", AdminDeleteProxyGroup)
+	r.POST("/api/proxy-groups/batch-delete", AdminBatchDeleteProxyGroups)
 	r.POST("/api/proxy-groups/distribute", AdminDistributeProxyGroups)
 	r.POST("/api/proxy-groups/distribute/preview", AdminDistributePreview)
 	r.POST("/api/proxy-groups/check-region", AdminCheckProxyGroupRegions)
@@ -706,5 +708,75 @@ func TestGroupListViewExposesSubscription(t *testing.T) {
 	}
 	if v := byName["手动组"]; v.subID != 0 || !v.live {
 		t.Fatalf("手动组不受订阅归属影响: %+v", v)
+	}
+}
+
+func TestBatchDeleteProxyGroups(t *testing.T) {
+	r := setupGroupTest(t)
+
+	g1 := &repository.ProxyGroup{Name: "批量组1", ProxyURL: "socks5://1:1", Enabled: true}
+	g2 := &repository.ProxyGroup{Name: "批量组2", ProxyURL: "socks5://2:1", Enabled: true}
+	keep := &repository.ProxyGroup{Name: "保留组", ProxyURL: "socks5://3:1", Enabled: true}
+	for _, g := range []*repository.ProxyGroup{g1, g2, keep} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, email := range []string{"a@x.com", "b@x.com"} {
+		if err := repository.UpsertAccount(&repository.Account{Email: email, Status: "active", Cookies: map[string]string{"sessionKey": "k"}}); err != nil {
+			t.Fatal(err)
+		}
+		if !repository.UpdateAccount(email, func(x *repository.Account) { x.ProxyGroupID = g1.ID }) {
+			t.Fatal("绑定失败")
+		}
+	}
+	if err := repository.UpsertAccount(&repository.Account{Email: "c@x.com", Status: "active", Cookies: map[string]string{"sessionKey": "k"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !repository.UpdateAccount("c@x.com", func(x *repository.Account) { x.ProxyGroupID = g2.ID }) {
+		t.Fatal("绑定失败")
+	}
+
+	// 缺失的 ID（99999）静默跳过：deleted 只数存在的组，保留组与其账号不受影响。
+	code, body := postJSON(t, r, "/api/proxy-groups/batch-delete", map[string]any{"ids": []int64{g1.ID, g2.ID, 99999}})
+	if code != http.StatusOK {
+		t.Fatalf("批量删除应 200: %d %s", code, body)
+	}
+	var res struct {
+		OK            bool `json:"ok"`
+		Deleted       int  `json:"deleted"`
+		AccountsReset int  `json:"accounts_reset"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.Deleted != 2 || res.AccountsReset != 3 {
+		t.Fatalf("批量删除统计异常: %+v %s", res, body)
+	}
+	if _, ok := repository.ProxyGroupByID(g1.ID); ok {
+		t.Fatal("g1 应已删除")
+	}
+	if _, ok := repository.ProxyGroupByID(g2.ID); ok {
+		t.Fatal("g2 应已删除")
+	}
+	if _, ok := repository.ProxyGroupByID(keep.ID); !ok {
+		t.Fatal("保留组不应受影响")
+	}
+	for _, email := range []string{"a@x.com", "b@x.com", "c@x.com"} {
+		if acct := repository.AccountByEmail(email); acct.ProxyGroupID != 0 {
+			t.Fatalf("账号 %s 应解绑回全局: %d", email, acct.ProxyGroupID)
+		}
+	}
+
+	// 空列表与超限拒绝。
+	if code, body = postJSON(t, r, "/api/proxy-groups/batch-delete", map[string]any{"ids": []int64{}}); code != http.StatusBadRequest || !strings.Contains(string(body), "请先选择") {
+		t.Fatalf("空列表应 400: %d %s", code, body)
+	}
+	ids := make([]int64, 101)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	if code, body = postJSON(t, r, "/api/proxy-groups/batch-delete", map[string]any{"ids": ids}); code != http.StatusBadRequest || !strings.Contains(string(body), "一次最多删除") {
+		t.Fatalf("超限应 400: %d %s", code, body)
 	}
 }
