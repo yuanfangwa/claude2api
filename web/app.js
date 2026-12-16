@@ -1653,7 +1653,10 @@ async function deleteSubscription(id) {
   const cascade = $("#sub-delete-cascade");
   cascade.checked = subDeleteAffected.length > 0;
   cascade.disabled = subDeleteAffected.length === 0;
-  $("#sub-delete-sync").checked = true;
+  // 最后一个订阅删完必然无订阅可同步（后端直接报"请先添加订阅"），把勾选禁掉免得必失败。
+  const sync = $("#sub-delete-sync");
+  sync.checked = SUBSCRIPTIONS.length > 1;
+  sync.disabled = SUBSCRIPTIONS.length <= 1;
   updateSubDeleteWarn();
   $("#sub-delete-mask").classList.remove("hidden");
 }
@@ -1696,16 +1699,17 @@ async function runSubDelete() {
         : "已删除订阅";
     if (shouldSync) {
       showMsg(msg, "ok");
-      // syncMihomo 内部已处理失败提示并刷新分组与订阅视图；删除不回滚。
+      // syncMihomo 内部已处理失败提示（失败时它不刷新视图）；删除不回滚。
       await syncMihomo();
     } else {
-      await Promise.all([loadMihomoStatus(), loadProxyGroups()]);
-      renderProxyGroups();
-      renderSubscriptionForm();
       showMsg(msg, "ok");
     }
-    // 连组删除动了账号绑定，账号表一并刷新。
-    await loadAccounts();
+    // 无论同步成败都要刷新：订阅列表、分组表与账号表都可能变了。
+    // 不能只靠 syncMihomo 的成功路径——同步失败（最后一个订阅、409、全部拉取失败）时
+    // 界面会残留已删的订阅与分组，编辑态表单也不复位。
+    await Promise.all([loadMihomoStatus(), loadProxyGroups(), loadAccounts()]);
+    renderProxyGroups();
+    renderSubscriptionForm();
     renderTable();
   } catch (e) {
     showMsg("删除订阅失败: " + e.message, "err");
