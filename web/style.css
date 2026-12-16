@@ -2355,6 +2355,19 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   color: var(--fg);
 }
 
+/* 删订阅弹窗里的托管分组清单：名字 + 账号数的两列行。 */
+.sub-delete-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.sub-delete-row:last-child {
+  border-bottom: 0;
+}
+
 /* 表格操作下拉（账号表与分组表共用） */
 .actions-menu {
   position: relative;

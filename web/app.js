@@ -1628,23 +1628,90 @@ function cancelSubscriptionEdit() {
   renderSubscriptionForm();
 }
 
+// ---- 删除订阅弹窗 ----
+// 列出该订阅名下的托管分组，让「连组删除」与「立即同步」在同一次确认里完成；
+// 两个都不勾就是旧行为：分组保留并标记受限，账号绑定不动。
+let subDeleteId = null;
+let subDeleteAffected = [];
+
 async function deleteSubscription(id) {
   const target = SUBSCRIPTIONS.find((s) => s.id === id);
   if (!target) return;
-  const ok = await confirmDialog(
-    `确认删除${subscriptionLabel(target)}？它名下的托管分组会保留并标记受限，账号绑定不变。`,
-    { title: "删除订阅", okText: "确认删除" },
-  );
-  if (!ok) return;
+  // 组缓存要新鲜：subscription_id 是判断归属的唯一依据，过期缓存会漏列受影响的组。
+  await loadProxyGroups();
+  subDeleteId = id;
+  subDeleteAffected = PROXY_GROUPS.filter((g) => g.mihomo && Number(g.subscription_id) === Number(id));
+  $("#sub-delete-intro").textContent = `确认删除${subscriptionLabel(target)}？`;
+  $("#sub-delete-groups").innerHTML = subDeleteAffected.length
+    ? subDeleteAffected
+        .map(
+          (g) =>
+            `<div class="sub-delete-row"><span class="batch-group-email" title="${esc(g.name)}">${esc(g.name)}</span><span class="batch-group-from">${g.account_count ?? 0} 个账号</span></div>`,
+        )
+        .join("")
+    : `<div class="sub-delete-row"><span class="batch-group-from">该订阅名下没有托管分组</span></div>`;
+  const cascade = $("#sub-delete-cascade");
+  cascade.checked = subDeleteAffected.length > 0;
+  cascade.disabled = subDeleteAffected.length === 0;
+  $("#sub-delete-sync").checked = true;
+  updateSubDeleteWarn();
+  $("#sub-delete-mask").classList.remove("hidden");
+}
+
+function closeSubDeleteModal() {
+  subDeleteId = null;
+  subDeleteAffected = [];
+  $("#sub-delete-mask").classList.add("hidden");
+}
+
+// 连组删除勾选联动后果提示：删与留各自一句话讲清。
+function updateSubDeleteWarn() {
+  const warn = $("#sub-delete-warn");
+  if ($("#sub-delete-cascade").checked && subDeleteAffected.length) {
+    const accounts = subDeleteAffected.reduce((sum, g) => sum + (g.account_count ?? 0), 0);
+    warn.textContent = `将连带删除 ${subDeleteAffected.length} 个托管分组${accounts ? `，${accounts} 个账号回到全局代理` : ""}。`;
+  } else if (subDeleteAffected.length) {
+    warn.textContent = "它的托管分组会保留并标记受限，账号绑定不变。";
+  } else {
+    warn.textContent = "";
+  }
+}
+
+async function runSubDelete() {
+  const id = subDeleteId;
+  if (id === null) return;
+  const cascade = $("#sub-delete-cascade").checked;
+  const shouldSync = $("#sub-delete-sync").checked;
+  const btn = $("#btn-sub-delete-run");
+  btn.disabled = true;
+  btn.textContent = "删除中…";
   try {
-    const data = await api("/api/subscriptions/delete", "POST", { id });
-    showMsg(data.marked > 0 ? `已删除订阅，它的 ${data.marked} 个托管分组已标记受限` : "已删除订阅", "ok");
+    const data = await api("/api/subscriptions/delete", "POST", { id, delete_groups: cascade });
+    closeSubDeleteModal();
     if (editingSubId === id) editingSubId = null;
-    await Promise.all([loadMihomoStatus(), loadProxyGroups()]);
-    renderProxyGroups();
-    renderSubscriptionForm();
+    const msg = cascade
+      ? `已删除订阅，连带删除 ${data.deleted_groups} 个分组${data.accounts_reset ? `，${data.accounts_reset} 个账号回到全局代理` : ""}`
+      : data.marked > 0
+        ? `已删除订阅，它的 ${data.marked} 个托管分组已标记受限`
+        : "已删除订阅";
+    if (shouldSync) {
+      showMsg(msg, "ok");
+      // syncMihomo 内部已处理失败提示并刷新分组与订阅视图；删除不回滚。
+      await syncMihomo();
+    } else {
+      await Promise.all([loadMihomoStatus(), loadProxyGroups()]);
+      renderProxyGroups();
+      renderSubscriptionForm();
+      showMsg(msg, "ok");
+    }
+    // 连组删除动了账号绑定，账号表一并刷新。
+    await loadAccounts();
+    renderTable();
   } catch (e) {
     showMsg("删除订阅失败: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "确认删除";
   }
 }
 
@@ -2621,6 +2688,15 @@ $("#batch-group-list").addEventListener("change", updateBatchGroupState);
 $("#batch-group-select").addEventListener("change", updateBatchGroupState);
 $("#btn-batch-group-run").addEventListener("click", runBatchGroup);
 
+for (const id of ["#btn-sub-delete-cancel", "#sub-delete-close"]) {
+  $(id).addEventListener("click", closeSubDeleteModal);
+}
+$("#sub-delete-mask").addEventListener("click", (e) => {
+  if (e.target === $("#sub-delete-mask")) closeSubDeleteModal();
+});
+$("#sub-delete-cascade").addEventListener("change", updateSubDeleteWarn);
+$("#btn-sub-delete-run").addEventListener("click", runSubDelete);
+
 $("#detail-close").addEventListener("click", closeDetail);
 $("#detail-mask").addEventListener("click", (e) => {
   if (e.target === $("#detail-mask")) closeDetail();
@@ -2639,6 +2715,8 @@ document.addEventListener("keydown", (e) => {
     if (!$("#group-assign-mask").classList.contains("hidden"))
       closeGroupAssign();
     $("#batch-group-mask").classList.add("hidden");
+    if (!$("#sub-delete-mask").classList.contains("hidden"))
+      closeSubDeleteModal();
   }
 });
 

@@ -945,6 +945,25 @@
         </div>
       </div>
     </div>
+    <div id="sub-delete-mask" class="modal-mask hidden">
+      <div class="modal">
+        <div class="modal-head">
+          <div class="modal-title">删除订阅</div>
+          <button id="sub-delete-close" class="btn-link modal-x" aria-label="关闭删除订阅窗口">×</button>
+        </div>
+        <div class="modal-body detail-body">
+          <p id="sub-delete-intro" class="block-desc"></p>
+          <div id="sub-delete-groups" class="batch-group-list"></div>
+          <p id="sub-delete-warn" class="batch-group-preview"></p>
+          <label class="batch-pick-all"><input type="checkbox" id="sub-delete-cascade" checked /> 连托管分组一起删除（组内账号回到全局代理）</label>
+          <label class="batch-pick-all"><input type="checkbox" id="sub-delete-sync" checked /> 删除后立即同步剩余订阅，清掉残留的节点与端口</label>
+        </div>
+        <div class="modal-foot">
+          <button id="btn-sub-delete-cancel" class="btn">取消</button>
+          <button id="btn-sub-delete-run" class="btn btn-primary">确认删除</button>
+        </div>
+      </div>
+    </div>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js"></script>
