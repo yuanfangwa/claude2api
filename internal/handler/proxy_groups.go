@@ -20,8 +20,19 @@ const maxDistributePerGroup = 50
 // aliveProbeWorkers 限制列表接口里并发探测端口的上限（远端失联代理每个要等满超时）。
 const aliveProbeWorkers = 8
 
+// existingSubscriptionIDs 返回仍然存在的订阅 ID 集合；订阅删除后其托管组借此识别为孤儿。
+func existingSubscriptionIDs() map[int64]bool {
+	out := map[int64]bool{}
+	for _, s := range repository.ListSubscriptions() {
+		out[s.ID] = true
+	}
+	return out
+}
+
 // proxyGroupView 输出单个分组的前端视图。代理地址只给脱敏值，凭证不出后端。
-func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
+// subscription_exists 指订阅行还在：订阅已删的托管组是永久孤儿（组身份含订阅 ID，
+// 重新添加同一机场也复不回来）；无归属（SubscriptionID<=0）不算孤儿。
+func proxyGroupView(g repository.ProxyGroup, counts map[int64]int, subIDs map[int64]bool) gin.H {
 	return gin.H{
 		"id":               g.ID,
 		"name":             g.Name,
@@ -36,22 +47,24 @@ func proxyGroupView(g repository.ProxyGroup, counts map[int64]int) gin.H {
 		"region_label":     service.RegionDisplayName(g.Region),
 		"blocked":          g.BlockedReason != "",
 		"blocked_reason":   g.BlockedReason,
+		"subscription_id":  g.SubscriptionID,
 		// 连通性：最近一次经该组代理的出口探测。与 alive（本地端口是否存在）不同，
 		// 这里反映的是经出口能否真的连到外网。
-		"probe_ok":         g.ProbeOK,
-		"probe_latency_ms": g.ProbeLatencyMs,
-		"probe_at":         g.ProbeAt,
+		"probe_ok":            g.ProbeOK,
+		"probe_latency_ms":    g.ProbeLatencyMs,
+		"probe_at":            g.ProbeAt,
+		"subscription_exists": g.SubscriptionID <= 0 || subIDs[g.SubscriptionID],
 	}
 }
 
 // proxyGroupViews 输出分组列表，并发探测"启用且未受限"组的端口存活
 // （socket 不存在时前端可见）；受限组不再探测。
-func proxyGroupViews(groups []repository.ProxyGroup, counts map[int64]int) []gin.H {
+func proxyGroupViews(groups []repository.ProxyGroup, counts map[int64]int, subIDs map[int64]bool) []gin.H {
 	views := make([]gin.H, len(groups))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, aliveProbeWorkers)
 	for i, g := range groups {
-		views[i] = proxyGroupView(g, counts)
+		views[i] = proxyGroupView(g, counts, subIDs)
 		if !g.Enabled || g.BlockedReason != "" {
 			continue
 		}
@@ -69,7 +82,7 @@ func proxyGroupViews(groups []repository.ProxyGroup, counts map[int64]int) []gin
 
 func AdminListProxyGroups(c *gin.Context) {
 	groups := repository.ListProxyGroups()
-	c.JSON(http.StatusOK, gin.H{"groups": proxyGroupViews(groups, repository.CountAccountsByGroup())})
+	c.JSON(http.StatusOK, gin.H{"groups": proxyGroupViews(groups, repository.CountAccountsByGroup(), existingSubscriptionIDs())})
 }
 
 func AdminCreateProxyGroup(c *gin.Context) {
@@ -89,7 +102,7 @@ func AdminCreateProxyGroup(c *gin.Context) {
 		return
 	}
 	slog.Info("[代理分组] 新建分组", "name", g.Name, "enabled", g.Enabled)
-	c.JSON(http.StatusOK, gin.H{"group": proxyGroupView(g, repository.CountAccountsByGroup())})
+	c.JSON(http.StatusOK, gin.H{"group": proxyGroupView(g, repository.CountAccountsByGroup(), existingSubscriptionIDs())})
 }
 
 func AdminUpdateProxyGroup(c *gin.Context) {
@@ -131,7 +144,7 @@ func AdminUpdateProxyGroup(c *gin.Context) {
 		slog.Info("[代理分组] 地址变更，已重建组内账号客户端", "group", g.Name, "accounts", len(emails))
 	}
 	slog.Info("[代理分组] 更新分组", "id", g.ID, "name", g.Name, "enabled", g.Enabled)
-	c.JSON(http.StatusOK, gin.H{"group": proxyGroupView(g, repository.CountAccountsByGroup())})
+	c.JSON(http.StatusOK, gin.H{"group": proxyGroupView(g, repository.CountAccountsByGroup(), existingSubscriptionIDs())})
 }
 
 func AdminDeleteProxyGroup(c *gin.Context) {

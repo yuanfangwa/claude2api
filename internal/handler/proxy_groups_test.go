@@ -651,3 +651,60 @@ func postJSONNoFatal(t *testing.T, r *gin.Engine, path string, body any) (int, [
 	r.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes()
 }
+
+func TestGroupListViewExposesSubscription(t *testing.T) {
+	r := setupSubscriptionTest(t)
+
+	view, err := service.CreateSubscription("", "https://alive.example.com/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alive := &repository.ProxyGroup{Name: "在册组", ProxyURL: "socks5://127.0.0.1:40101", Enabled: true, Note: service.MihomoNotePrefix + "香港 01", SubscriptionID: view.ID}
+	orphan := &repository.ProxyGroup{Name: "孤儿组", ProxyURL: "socks5://127.0.0.1:40102", Enabled: true, Note: service.MihomoNotePrefix + "香港 02", SubscriptionID: 999}
+	legacy := &repository.ProxyGroup{Name: "旧迁移组", ProxyURL: "socks5://127.0.0.1:40103", Enabled: true, Note: service.MihomoNotePrefix + "香港 03"}
+	manual := &repository.ProxyGroup{Name: "手动组", ProxyURL: "socks5://manual:1", Enabled: true, Note: "手动"}
+	for _, g := range []*repository.ProxyGroup{alive, orphan, legacy, manual} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy-groups", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var list struct {
+		Groups []struct {
+			Name           string `json:"name"`
+			SubscriptionID int64  `json:"subscription_id"`
+			SubLive        bool   `json:"subscription_exists"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]struct {
+		subID int64
+		live  bool
+	}{}
+	for _, g := range list.Groups {
+		byName[g.Name] = struct {
+			subID int64
+			live  bool
+		}{g.SubscriptionID, g.SubLive}
+	}
+	if len(byName) != 4 {
+		t.Fatalf("应有四个组: %s", rec.Body.Bytes())
+	}
+	if v := byName["在册组"]; v.subID != view.ID || !v.live {
+		t.Fatalf("在册组应带订阅归属且存活: %+v (订阅 ID %d)", v, view.ID)
+	}
+	if v := byName["孤儿组"]; v.subID != 999 || v.live {
+		t.Fatalf("订阅已删的托管组应暴露为孤儿: %+v", v)
+	}
+	if v := byName["旧迁移组"]; v.subID != 0 || !v.live {
+		t.Fatalf("无归属的托管组不应被判为孤儿: %+v", v)
+	}
+	if v := byName["手动组"]; v.subID != 0 || !v.live {
+		t.Fatalf("手动组不受订阅归属影响: %+v", v)
+	}
+}
