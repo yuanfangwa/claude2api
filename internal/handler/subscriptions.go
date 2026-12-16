@@ -52,21 +52,24 @@ func AdminUpdateSubscription(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"subscription": view})
 }
 
-// AdminDeleteSubscription 删除订阅：{id}。它的托管分组保留并标记受限，marked 是被标记的分组数。
+// AdminDeleteSubscription 删除订阅：{id, delete_groups?}。默认名下托管分组保留并标记受限
+// （marked 是被标记的分组数）；delete_groups=true 时连带删除托管分组，账号解绑回全局代理
+// （deleted_groups / accounts_reset 报告删除的分组数与受影响账号数）。
 func AdminDeleteSubscription(c *gin.Context) {
 	var body struct {
-		ID int64 `json:"id"`
+		ID           int64 `json:"id"`
+		DeleteGroups bool  `json:"delete_groups"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
 		return
 	}
-	marked, err := service.DeleteSubscription(body.ID)
+	marked, deletedGroups, accountsReset, err := service.DeleteSubscription(body.ID, body.DeleteGroups)
 	if err != nil {
 		c.JSON(subscriptionErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "marked": marked})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "marked": marked, "deleted_groups": deletedGroups, "accounts_reset": accountsReset})
 }
 
 func subscriptionErrorStatus(err error) int {

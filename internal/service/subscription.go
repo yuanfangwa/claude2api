@@ -124,19 +124,37 @@ func UpdateSubscription(id int64, name, rawURL string) (SubscriptionView, error)
 	return subscriptionView(updated), nil
 }
 
-// DeleteSubscription 删除订阅。它的托管分组保留并标记「节点已从订阅移除」（账号绑定不丢），
-// 返回被标记的分组数。
-func DeleteSubscription(id int64) (int, error) {
+// DeleteSubscription 删除订阅。默认（deleteGroups=false）名下托管分组保留并标记
+// 「节点已从订阅移除」（账号绑定不丢），返回被标记的分组数；deleteGroups=true 时
+// 连带删除名下托管分组——组内账号解绑回全局代理，返回删除的分组数与受影响账号数。
+func DeleteSubscription(id int64, deleteGroups bool) (marked, deletedGroups, accountsReset int, err error) {
 	if _, ok := repository.SubscriptionByID(id); !ok {
-		return 0, ErrSubscriptionNotFound
+		return 0, 0, 0, ErrSubscriptionNotFound
+	}
+	var affected []string
+	if deleteGroups {
+		for _, g := range repository.ListProxyGroups() {
+			if !IsManagedGroup(g.Note) || g.SubscriptionID != id {
+				continue
+			}
+			affected = append(affected, repository.AccountsInGroup(g.ID)...)
+			if err := repository.DeleteProxyGroup(g.ID); err != nil {
+				return 0, 0, 0, fmt.Errorf("删除托管分组失败: %w", err)
+			}
+			deletedGroups++
+		}
 	}
 	if err := repository.DeleteSubscription(id); err != nil {
-		return 0, fmt.Errorf("删除订阅失败: %w", err)
+		return 0, 0, 0, fmt.Errorf("删除订阅失败: %w", err)
 	}
 	removeSubscriptionCache(id)
-	marked := markManagedGroupsVanished(id)
-	slog.Info("[订阅] 已删除订阅", "id", id, "groups_marked", marked)
-	return marked, nil
+	if !deleteGroups {
+		marked = markManagedGroupsVanished(id)
+	}
+	InvalidateAccountClients(affected)
+	accountsReset = len(affected)
+	slog.Info("[订阅] 已删除订阅", "id", id, "groups_marked", marked, "groups_deleted", deletedGroups, "accounts_reset", accountsReset)
+	return marked, deletedGroups, accountsReset, nil
 }
 
 func validateSubscriptionURL(raw string) error {

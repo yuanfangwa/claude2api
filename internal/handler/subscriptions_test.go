@@ -143,6 +143,93 @@ func TestDeleteSubscriptionReportsMarkedGroups(t *testing.T) {
 	}
 }
 
+func TestDeleteSubscriptionCascade(t *testing.T) {
+	r := setupSubscriptionTest(t)
+
+	subA, err := service.CreateSubscription("", "https://cascade-a.example.com/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subB, err := service.CreateSubscription("", "https://cascade-b.example.com/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mA := &repository.ProxyGroup{Name: "级联组", ProxyURL: "socks5://127.0.0.1:40201", Enabled: true, Note: service.MihomoNotePrefix + "香港 01", SubscriptionID: subA.ID}
+	manual := &repository.ProxyGroup{Name: "手动组", ProxyURL: "socks5://manual:1", Enabled: true, Note: "手动"}
+	mB := &repository.ProxyGroup{Name: "现状组", ProxyURL: "socks5://127.0.0.1:40202", Enabled: true, Note: service.MihomoNotePrefix + "香港 02", SubscriptionID: subB.ID}
+	for _, g := range []*repository.ProxyGroup{mA, manual, mB} {
+		if err := repository.UpsertProxyGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		email  string
+		group  int64
+	}{
+		{"cascaded@x.com", mA.ID},
+		{"manual@x.com", manual.ID},
+	} {
+		if err := repository.UpsertAccount(&repository.Account{Email: tc.email, Status: "active", Cookies: map[string]string{"sessionKey": "k"}}); err != nil {
+			t.Fatal(err)
+		}
+		if !repository.UpdateAccount(tc.email, func(x *repository.Account) { x.ProxyGroupID = tc.group }) {
+			t.Fatal("绑定失败")
+		}
+	}
+
+	// 连组删除：名下托管组被删、组内账号回全局，无关组与其账号不动。
+	code, body := postJSON(t, r, "/api/subscriptions/delete", map[string]any{"id": subA.ID, "delete_groups": true})
+	if code != http.StatusOK {
+		t.Fatalf("级联删除应 200: %d %s", code, body)
+	}
+	var res struct {
+		OK            bool `json:"ok"`
+		Marked        int  `json:"marked"`
+		DeletedGroups int  `json:"deleted_groups"`
+		AccountsReset int  `json:"accounts_reset"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.DeletedGroups != 1 || res.Marked != 0 || res.AccountsReset != 1 {
+		t.Fatalf("级联删除统计异常: %+v %s", res, body)
+	}
+	if _, ok := repository.ProxyGroupByID(mA.ID); ok {
+		t.Fatal("级联删除应删掉托管分组")
+	}
+	if acct := repository.AccountByEmail("cascaded@x.com"); acct.ProxyGroupID != 0 {
+		t.Fatalf("级联删除后账号应回全局: %d", acct.ProxyGroupID)
+	}
+	if g, ok := repository.ProxyGroupByID(manual.ID); !ok || g.BlockedReason != "" {
+		t.Fatalf("手动组不应受影响: %+v", g)
+	}
+	if acct := repository.AccountByEmail("manual@x.com"); acct.ProxyGroupID != manual.ID {
+		t.Fatalf("手动组的账号绑定不应受影响: %+v", acct)
+	}
+
+	// 不传 delete_groups：维持现状——托管组保留并标记受限。
+	code, body = postJSON(t, r, "/api/subscriptions/delete", map[string]any{"id": subB.ID})
+	if code != http.StatusOK {
+		t.Fatalf("现状删除应 200: %d %s", code, body)
+	}
+	res = struct {
+		OK            bool `json:"ok"`
+		Marked        int  `json:"marked"`
+		DeletedGroups int  `json:"deleted_groups"`
+		AccountsReset int  `json:"accounts_reset"`
+	}{}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.Marked != 1 || res.DeletedGroups != 0 {
+		t.Fatalf("现状删除应只标记不删除: %+v %s", res, body)
+	}
+	g, ok := repository.ProxyGroupByID(mB.ID)
+	if !ok || g.BlockedReason != "节点已从订阅移除" {
+		t.Fatalf("现状删除应保留托管组并标记受限: %+v ok=%v", g, ok)
+	}
+}
+
 func TestMihomoStatusCountsSubscriptions(t *testing.T) {
 	r := setupSubscriptionTest(t)
 	type status struct {

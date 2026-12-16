@@ -177,7 +177,7 @@ func TestDeleteSubscriptionKeepsGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	marked, err := DeleteSubscription(sub.ID)
+	marked, _, _, err := DeleteSubscription(sub.ID, false)
 	if err != nil {
 		t.Fatalf("删除失败: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestDeleteSubscriptionKeepsGroups(t *testing.T) {
 	if got := repository.ListSubscriptions(); len(got) != 1 || got[0].ID != kept.ID {
 		t.Fatalf("只应删掉指定的订阅: %+v", got)
 	}
-	if _, err := DeleteSubscription(sub.ID); !errors.Is(err, ErrSubscriptionNotFound) {
+	if _, _, _, err := DeleteSubscription(sub.ID, false); !errors.Is(err, ErrSubscriptionNotFound) {
 		t.Fatalf("重复删除应报不存在: %v", err)
 	}
 }
