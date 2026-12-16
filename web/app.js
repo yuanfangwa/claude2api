@@ -1403,18 +1403,39 @@ async function refreshProxiesPage() {
   renderProxyGroups();
 }
 
+// groupSel 是分组表当前勾选的分组 ID 集合；跨渲染保持，渲染前先剔除已不存在的组。
+const groupSel = new Set();
+
+// 同步分组表勾选状态：全选框三态与批量删除按钮的显隐/计数。
+function updateGroupBatchState() {
+  const inputs = [...document.querySelectorAll("#proxy-groups-body .group-check")];
+  const chosen = inputs.filter((input) => input.checked).length;
+  const all = $("#proxy-groups-check-all");
+  all.checked = inputs.length > 0 && chosen === inputs.length;
+  all.indeterminate = chosen > 0 && chosen < inputs.length;
+  const btn = $("#btn-group-batch-delete");
+  btn.classList.toggle("hidden", groupSel.size === 0);
+  btn.textContent = groupSel.size ? `批量删除（${groupSel.size}）` : "批量删除";
+}
+
 function renderProxyGroups() {
   // 表格重渲染会移除 toggle，portal 菜单不收会变成孤儿。
   closeAllActionsMenus();
+  // 对账：别处的删除可能已让勾选的组消失，残留 ID 不再渲染为勾选。
+  for (const id of groupSel) {
+    if (!PROXY_GROUPS.some((g) => g.id === id)) groupSel.delete(id);
+  }
   const body = $("#proxy-groups-body");
   if (!PROXY_GROUPS.length) {
-    body.innerHTML = `<tr><td colspan="8" class="empty">暂无分组</td></tr>`;
+    body.innerHTML = `<tr><td colspan="9" class="empty">暂无分组</td></tr>`;
+    updateGroupBatchState();
     return;
   }
   body.innerHTML = PROXY_GROUPS
     .map(
       (g, i) => `
     <tr data-id="${g.id}">
+      <td class="col-check"><input type="checkbox" class="group-check" data-id="${g.id}"${groupSel.has(g.id) ? " checked" : ""} /></td>
       <td>${i + 1}</td>
       <td>${esc(g.name)}${g.mihomo ? ' <span class="badge mihomo">托管</span>' : ""}</td>
       <td>${groupAliveDot(g)}<span class="group-url mono" title="${esc(g.proxy_url_masked)}">${esc(g.proxy_url_masked || "—")}</span></td>
@@ -1430,6 +1451,31 @@ function renderProxyGroups() {
     </tr>`,
     )
     .join("");
+  updateGroupBatchState();
+}
+
+// 批量删除勾选的分组：一次确认，后端逐组走单删事务（账号回全局出口）。
+async function runGroupBatchDelete() {
+  const ids = [...groupSel];
+  if (!ids.length) return;
+  const chosen = PROXY_GROUPS.filter((g) => groupSel.has(g.id));
+  const names = chosen.map((g) => g.name);
+  const shown = names.slice(0, 5).join("、") + (names.length > 5 ? ` 等 ${names.length} 个分组` : "");
+  const accounts = chosen.reduce((sum, g) => sum + (g.account_count ?? 0), 0);
+  const ok = await confirmDialog(
+    `将删除选中的 ${ids.length} 个分组：${shown}。组内共 ${accounts} 个账号将解绑回全局出口。`,
+    { title: "批量删除分组", okText: "确认删除" },
+  );
+  if (!ok) return;
+  try {
+    const res = await api("/api/proxy-groups/batch-delete", "POST", { ids });
+    groupSel.clear();
+    await Promise.all([refreshProxiesPage(), loadAccounts()]);
+    renderTable();
+    showMsg(`已删除 ${res.deleted} 个分组，${res.accounts_reset} 个账号回到全局代理`, "ok");
+  } catch (e) {
+    showMsg("批量删除分组失败: " + e.message, "err");
+  }
 }
 
 // 出口连通性指示点：反映"经该组代理能否真的连到外网"（最近一次出口探测的结果）。
@@ -1457,7 +1503,9 @@ function groupRegionCell(g) {
 
 function groupStatusCell(g) {
   if (g.blocked) {
-    return `<span class="badge error" title="${esc(g.blocked_reason || "")}">受限</span>`;
+    // 订阅已删的托管组是永久孤儿，与「节点暂离」（节点回归即自动复活）区分开。
+    const label = g.mihomo && g.subscription_exists === false ? "订阅已删除" : "受限";
+    return `<span class="badge error" title="${esc(g.blocked_reason || "")}">${label}</span>`;
   }
   return `<span class="badge ${g.enabled ? "active" : "unknown"}">${g.enabled ? "启用" : "停用"}</span>`;
 }
@@ -2501,6 +2549,25 @@ $("#proxy-groups-body").addEventListener("click", (e) => {
   const toggle = e.target.closest(".actions-toggle");
   if (toggle) toggleActionsMenu(toggle);
 });
+// 勾选列：单行勾选同步集合，全选框三态联动，批量删除按钮随选中数显隐。
+$("#proxy-groups-body").addEventListener("change", (e) => {
+  const check = e.target.closest(".group-check");
+  if (!check) return;
+  const id = Number(check.dataset.id);
+  if (check.checked) groupSel.add(id);
+  else groupSel.delete(id);
+  updateGroupBatchState();
+});
+$("#proxy-groups-check-all").addEventListener("change", (e) => {
+  for (const input of document.querySelectorAll("#proxy-groups-body .group-check")) {
+    input.checked = e.target.checked;
+    const id = Number(input.dataset.id);
+    if (e.target.checked) groupSel.add(id);
+    else groupSel.delete(id);
+  }
+  updateGroupBatchState();
+});
+$("#btn-group-batch-delete").addEventListener("click", runGroupBatchDelete);
 $("#btn-proxy-group-save").addEventListener("click", saveProxyGroupModal);
 for (const id of ["#btn-proxy-group-cancel", "#proxy-group-edit-close"]) {
   $(id).addEventListener("click", closeProxyGroupModal);

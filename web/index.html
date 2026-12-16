@@ -296,6 +296,7 @@
           <header class="page-head">
             <h2>代理分组</h2>
             <div class="page-head-actions">
+              <button id="btn-group-batch-delete" class="btn hidden">批量删除</button>
               <button id="btn-group-distribute" class="btn">一键均分</button>
               <button id="btn-group-create" class="btn btn-primary">新建分组</button>
             </div>
@@ -360,6 +361,7 @@
               <table class="acc-table proxy-table" style="margin-top: 12px">
                 <thead>
                   <tr>
+                    <th class="col-check"><input type="checkbox" id="proxy-groups-check-all" title="全选分组" /></th>
                     <th class="col-idx">#</th>
                     <th>名称</th>
                     <th>代理</th>
@@ -372,7 +374,7 @@
                 </thead>
                 <tbody id="proxy-groups-body">
                   <tr>
-                    <td colspan="8" class="empty">加载中…</td>
+                    <td colspan="9" class="empty">加载中…</td>
                   </tr>
                 </tbody>
               </table>

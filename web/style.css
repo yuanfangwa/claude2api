@@ -2410,6 +2410,9 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
 .proxy-table { min-width: 920px; }
 .proxy-table .col-act { width: 90px; }
 .proxy-table td:last-child { white-space: nowrap; }
+/* 勾选列：与调用日志表的批量选择列同一套样式。 */
+.proxy-table th:first-child, .proxy-table td:first-child { width: 3%; padding-right: 4px; text-align: center; }
+.proxy-table input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 
 @media (max-width: 720px) {
   .app {
