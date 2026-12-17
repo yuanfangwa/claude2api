@@ -750,6 +750,7 @@
     // 批量删除与级联删除（2026-12-16 清理功能）。这些整句必须排在下面的兜底「已删除 …」之前。
     [/^批量删除（(\d+)）$/, (m) => `Batch delete (${m[1]})`],
     [/^失败 (\d+)\/(\d+)$/, (m) => `Failed ${m[1]}/${m[2]}`],
+    [/^第 (\d+) 个 sessionKey$/, (m) => `sessionKey #${m[1]}`],
     [/^已把 (\d+) 个失败的 sessionKey 填回输入框$/, (m) => `Moved ${m[1]} failed sessionKey${m[1] === "1" ? "" : "s"} back into the input`],
     [/^将连带删除 (\d+) 个托管分组，(\d+) 个账号回到全局代理。$/, (m) => `This will also delete ${pl(m[1], "managed group")}; ${pl(m[2], "account")} ${m[2] === "1" ? "falls" : "fall"} back to the global proxy.`],
     [/^将连带删除 (\d+) 个托管分组。$/, (m) => `This will also delete ${pl(m[1], "managed group")}.`],
