@@ -34,6 +34,7 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/delete", handler.AdminDeleteAccount)
 	admin.POST("/delete-expired", handler.AdminDeleteExpired)
 	admin.GET("/account-events", handler.AdminListAccountEvents)
+	admin.GET("/import-batches", handler.AdminListImportBatches)
 
 	admin.GET("/keys", handler.AdminListKeys)
 	admin.POST("/keys", handler.AdminCreateKey)

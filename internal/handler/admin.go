@@ -54,21 +54,40 @@ func AdminImportAccounts(c *gin.Context) {
 	}
 	imported, failed := 0, 0
 	importedEmails := make([]string, 0)
+	records := make([]repository.ImportBatchItem, 0, len(items))
 	send("progress", gin.H{"total": len(items), "completed": 0, "imported": 0, "failed": 0})
 	for result := range importAccounts(items) {
-		if result.err != "" {
-			failed++
-		} else {
+		ok := result.err == ""
+		if ok {
 			imported++
 			importedEmails = append(importedEmails, result.email)
+		} else {
+			failed++
 		}
-		send("progress", gin.H{"total": len(items), "completed": imported + failed, "imported": imported, "failed": failed, "email": result.email, "error": result.err})
+		records = append(records, repository.ImportBatchItem{ItemIndex: result.index, Email: result.email, OK: ok, Reason: result.err})
+		send("progress", gin.H{"total": len(items), "completed": imported + failed, "imported": imported, "failed": failed, "index": result.index, "email": result.email, "error": result.err})
+	}
+	// 批次留痕不是关键路径：写失败只报警，导入结果照常返回。明细不含 sessionKey。
+	if _, err := repository.InsertImportBatch(&repository.ImportBatch{Total: len(items), Imported: imported, Failed: failed, ProxyGroupID: body.ProxyGroupID}, records, maxImportBatchesKept); err != nil {
+		slog.Warn("[导入] 批次记录写入失败", "err", err)
 	}
 	if body.ProxyGroupID > 0 && len(importedEmails) > 0 {
 		bindImportedAccounts(importedEmails, body.ProxyGroupID)
 	}
 	send("done", gin.H{"done": true, "total": len(items), "imported": imported, "failed": failed})
 	slog.Info("[导入] 批量导入完成", "total", len(items), "imported", imported, "failed", failed, "group_id", body.ProxyGroupID)
+}
+
+// maxImportBatchesKept 是导入批次记录的保留批数，写批后裁掉更旧的。
+const maxImportBatchesKept = 100
+
+// AdminListImportBatches 返回最近的导入批次记录（含明细，不含 sessionKey）。
+func AdminListImportBatches(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	if limit <= 0 {
+		limit = 20
+	}
+	c.JSON(http.StatusOK, gin.H{"batches": repository.ListImportBatches(limit)})
 }
 
 // bindImportedAccounts 把批次导入成功的账号绑定到指定分组（尽力而为，失败记日志）。
@@ -93,7 +112,13 @@ func parseImportSessionKeys(text string) []string {
 	return items
 }
 
-type importResult struct{ email, err string }
+type importResult struct {
+	// index 是该条目在去重后 items 里的下标：前端按同一规则切分输入，
+	// 靠它把失败事件对回输入框里的具体 key（SSE 乱序，顺序不可依赖）。
+	index int
+	email string
+	err   string
+}
 
 func importAccounts(items []string) <-chan importResult {
 	results := make(chan importResult, len(items))
@@ -103,7 +128,7 @@ func importAccounts(items []string) <-chan importResult {
 		// ponytail: 固定 10 并发，上游限流变化时再改为配置项。
 		sem := make(chan struct{}, 10)
 		slog.Info("[导入] 批量导入开始", "total", len(items))
-		for _, key := range items {
+		for i, key := range items {
 			wg.Go(func() {
 				sem <- struct{}{}
 				defer func() { <-sem }()
@@ -115,16 +140,16 @@ func importAccounts(items []string) <-chan importResult {
 					if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
 						message = "sessionKey 已失效或格式错误"
 					}
-					results <- importResult{err: message}
+					results <- importResult{index: i, err: message}
 					return
 				}
 				now := time.Now().UTC()
 				if err := repository.UpsertAccount(&repository.Account{Email: info.Email, OrgUUID: info.OrgUUID, Cookies: map[string]string{"sessionKey": key}, Status: "active", SubscriptionPlan: info.SubscriptionPlan, Models: info.Models, ModelsUpdatedAt: &now}); err != nil {
 					slog.Warn("[导入] 保存账号失败", "email", info.Email, "err", err)
-					results <- importResult{email: info.Email, err: "保存账号失败"}
+					results <- importResult{index: i, email: info.Email, err: "保存账号失败"}
 					return
 				}
-				results <- importResult{email: info.Email}
+				results <- importResult{index: i, email: info.Email}
 			})
 		}
 		wg.Wait()
