@@ -2368,6 +2368,34 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   border-bottom: 0;
 }
 
+/* 导入弹窗的实时失败清单：谁失败 + 为什么。 */
+.import-failures-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.import-failure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.import-failure-row:last-child {
+  border-bottom: 0;
+}
+.import-failure-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 表格操作下拉（账号表与分组表共用） */
 .actions-menu {
   position: relative;

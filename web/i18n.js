@@ -385,6 +385,8 @@
     "全选分组": "Select all groups",
     "它的托管分组会保留并标记受限，账号绑定不变。": "Its managed groups are kept and marked blocked; account bindings stay unchanged.",
     "删除中…": "Deleting…",
+    "把失败的 sessionKey 填回输入框": "Put failed sessionKeys back into the input",
+    "全部失败可能是出口或网络问题，可把失败的 sessionKey 填回后重试。": "Everything failed — likely an exit or network problem. Put the failed sessionKeys back and retry.",
     "连托管分组一起删除（组内账号回到全局代理）": "Delete its managed groups too (accounts fall back to the global proxy)",
     "删除后立即同步剩余订阅，清掉残留的节点与端口": "Sync remaining subscriptions right after deletion to purge leftover nodes and ports",
     "该订阅名下没有托管分组": "This subscription has no managed groups",
@@ -741,6 +743,8 @@
     [new RegExp(`^确认删除(${SUB_LABEL})？$`), (m) => `Delete ${t(m[1])}?`],
     // 批量删除与级联删除（2026-12-16 清理功能）。这些整句必须排在下面的兜底「已删除 …」之前。
     [/^批量删除（(\d+)）$/, (m) => `Batch delete (${m[1]})`],
+    [/^失败 (\d+)\/(\d+)$/, (m) => `Failed ${m[1]}/${m[2]}`],
+    [/^已把 (\d+) 个失败的 sessionKey 填回输入框$/, (m) => `Moved ${m[1]} failed sessionKey${m[1] === "1" ? "" : "s"} back into the input`],
     [/^将连带删除 (\d+) 个托管分组，(\d+) 个账号回到全局代理。$/, (m) => `This will also delete ${pl(m[1], "managed group")}; ${pl(m[2], "account")} ${m[2] === "1" ? "falls" : "fall"} back to the global proxy.`],
     [/^将连带删除 (\d+) 个托管分组。$/, (m) => `This will also delete ${pl(m[1], "managed group")}.`],
     [/^将删除选中的 (\d+) 个分组：(.+)。组内共 (\d+) 个账号将解绑回全局出口。$/, (m) => `This will delete ${pl(m[1], "selected group")}: ${m[2].replace(/ 等 \d+ 个分组$/, "")}. The ${pl(m[3], "account")} in them will fall back to the global proxy.`],

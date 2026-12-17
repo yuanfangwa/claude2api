@@ -796,6 +796,14 @@
             <div><span>正在导入账号</span><span class="task-progress-text"></span></div>
             <progress value="0" max="1"></progress>
           </div>
+          <div id="import-failures" class="hidden">
+            <div class="import-failures-head">
+              <span id="import-failures-summary"></span>
+              <button id="btn-import-refill" class="btn-link hidden">把失败的 sessionKey 填回输入框</button>
+            </div>
+            <div id="import-failures-list"></div>
+            <p id="import-failures-hint" class="cfg-hint hidden">全部失败可能是出口或网络问题，可把失败的 sessionKey 填回后重试。</p>
+          </div>
           <label class="field" style="margin-bottom: 14px">
             默认分组
             <select id="import-proxy-group" aria-label="导入默认分组"></select>

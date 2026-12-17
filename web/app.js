@@ -531,11 +531,43 @@ function setProgress(id, completed, total, text = `${completed}/${total}`) {
   box.querySelector(".task-progress-text").textContent = text;
 }
 
+// importFailedKeys 是本次导入失败条目对应的 key（按 SSE index 从发送前的切分数组取回），
+// 供「填回输入框」重试。切分规则必须与后端 parseImportSessionKeys 的 strings.Fields
+// 一致（按空白切分 + 去重 + 保序），index 才能对回同一行。
+let importFailedKeys = [];
+
+// resetImportFailures 清空失败区并把相关按钮恢复初始态。
+function resetImportFailures() {
+  importFailedKeys = [];
+  $("#import-failures").classList.add("hidden");
+  $("#import-failures-list").textContent = "";
+  $("#btn-import-refill").classList.add("hidden");
+  $("#import-failures-hint").classList.add("hidden");
+}
+
+// appendImportFailureRow 实时追加一条失败明细：有邮箱「邮箱 — 原因」，
+// 无邮箱（key 查询失败）「第 N 个 sessionKey — 原因」。内容不可信，一律 textContent。
+function appendImportFailureRow(result) {
+  const row = document.createElement("div");
+  row.className = "import-failure-row";
+  const who = document.createElement("span");
+  who.className = "import-failure-who";
+  who.textContent = result.email || `第 ${Number(result.index) + 1} 个 sessionKey`;
+  const why = document.createElement("span");
+  why.className = "batch-group-from";
+  why.textContent = result.error || "";
+  row.append(who, why);
+  $("#import-failures-list").appendChild(row);
+}
+
 async function importAccounts() {
   const text = $("#import-keys").value;
   if (!text.trim()) return showMsg("请输入 sessionKey", "err");
   const btn = $("#btn-import-submit");
   btn.disabled = true;
+  // 与后端 strings.Fields 对齐（空白切分 + 去重 + 保序），index 才能对回同一行。
+  const keys = [...new Set(text.trim().split(/\s+/).filter(Boolean))];
+  resetImportFailures();
   try {
     const r = await api("/api/accounts/import", "POST", { session_keys: text, proxy_group_id: Number($("#import-proxy-group").value) || 0 }, true);
     const reader = r.body.getReader(), decoder = new TextDecoder();
@@ -551,20 +583,47 @@ async function importAccounts() {
         result = JSON.parse(line.slice(5));
         btn.textContent = result.done ? "导入完成" : "导入中…";
         setProgress("#import-progress", result.completed ?? result.total, result.total, `成功 ${result.imported}，失败 ${result.failed}`);
+        // 失败明细实时追加；index 对得上的 key 记下来供回填。
+        if (result.error) {
+          const idx = Number(result.index);
+          if (Number.isInteger(idx) && idx >= 0 && idx < keys.length) importFailedKeys.push(keys[idx]);
+          appendImportFailureRow(result);
+        }
       }
       if (done) break;
     }
-    $("#import-keys").value = "";
-    $("#import-mask").classList.add("hidden");
-    await loadAccounts();
-    loadProxyGroups().then(renderTable);
-    showMsg(`导入完成：成功 ${result.imported}，失败 ${result.failed}`, result.failed ? "err" : "ok");
+    if (result.failed > 0) {
+      // 有失败：留在弹窗里看明细，输入框保留原 key，可一键把失败的填回去重试。
+      $("#import-failures-summary").textContent = `失败 ${result.failed}/${result.total}`;
+      $("#import-failures").classList.remove("hidden");
+      if (importFailedKeys.length) $("#btn-import-refill").classList.remove("hidden");
+      if (result.failed === result.total) $("#import-failures-hint").classList.remove("hidden");
+      // 账号列表可能有成功的部分，照常刷新（弹窗留着不妨碍背后刷新）。
+      await loadAccounts();
+      loadProxyGroups().then(renderTable);
+      showMsg(`导入完成：成功 ${result.imported}，失败 ${result.failed}`, "err");
+    } else {
+      $("#import-keys").value = "";
+      $("#import-mask").classList.add("hidden");
+      await loadAccounts();
+      loadProxyGroups().then(renderTable);
+      showMsg(`导入完成：成功 ${result.imported}，失败 ${result.failed}`, result.failed ? "err" : "ok");
+    }
   } catch (e) {
     showMsg("导入失败: " + e.message, "err");
   } finally {
     btn.disabled = false;
     btn.textContent = "开始导入";
   }
+}
+
+// runImportRefill 把失败条目的 key 替换进输入框（每行一个），清掉失败区，方便改完重试。
+function runImportRefill() {
+  if (!importFailedKeys.length) return;
+  const keys = importFailedKeys.slice();
+  $("#import-keys").value = keys.join("\n");
+  resetImportFailures();
+  showMsg(`已把 ${keys.length} 个失败的 sessionKey 填回输入框`, "ok");
 }
 
 // 逐个刷新一批账号并按结局归类：正常 / 已移除 / 已跳过 / 失败（按原因计数）。
@@ -2470,11 +2529,13 @@ $("#btn-refresh").addEventListener("click", refreshAccountsPage);
 $("#btn-refresh-all").addEventListener("click", refreshAllAccounts);
 $("#btn-import").addEventListener("click", () => {
   $("#import-progress").classList.add("hidden");
+  resetImportFailures();
   fillGroupSelect($("#import-proxy-group"), { value: 0, globalLabel: "不绑定" });
   $("#import-mask").classList.remove("hidden");
   $("#import-keys").focus();
 });
 $("#btn-import-submit").addEventListener("click", importAccounts);
+$("#btn-import-refill").addEventListener("click", runImportRefill);
 for (const id of ["#btn-import-cancel", "#import-close"]) {
   $(id).addEventListener("click", () =>
     $("#import-mask").classList.add("hidden"),
