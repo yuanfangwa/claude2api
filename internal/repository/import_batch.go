@@ -26,13 +26,16 @@ func (ImportBatch) TableName() string {
 
 // ImportBatchItem 是批次内一条导入结果。Email 为空表示该 sessionKey 查询失败、
 // 邮箱未知——恰恰是"哪些 key 死了"的主要留痕。
+// SessionKey 只在失败条目上有值（按 2026-12-17 修订设计，供按批次导出重试；
+// 成功条目的 key 已在账号表里，不重复落库）。
 type ImportBatchItem struct {
-	ID        int64  `json:"id" gorm:"primaryKey"`
-	BatchID   int64  `json:"batch_id" gorm:"not null;default:0;index"`
-	ItemIndex int    `json:"item_index" gorm:"not null;default:0"`
-	Email     string `json:"email" gorm:"not null;default:''"`
-	OK        bool   `json:"ok" gorm:"not null"`
-	Reason    string `json:"reason" gorm:"not null;default:''"`
+	ID         int64  `json:"id" gorm:"primaryKey"`
+	BatchID    int64  `json:"batch_id" gorm:"not null;default:0;index"`
+	ItemIndex  int    `json:"item_index" gorm:"not null;default:0"`
+	Email      string `json:"email" gorm:"not null;default:''"`
+	OK         bool   `json:"ok" gorm:"not null"`
+	Reason     string `json:"reason" gorm:"not null;default:''"`
+	SessionKey string `json:"session_key" gorm:"not null;default:''"`
 }
 
 // TableName 指定表名。

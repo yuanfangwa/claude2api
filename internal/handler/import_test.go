@@ -85,15 +85,13 @@ func TestImportStreamIndexesAndRecords(t *testing.T) {
 		t.Fatalf("done 统计应全失败: %v", done)
 	}
 
-	// 批次记录：恰 1 批、计数一致、明细全失败、不泄漏 key。
+	// 批次记录：恰 1 批、计数一致、明细全失败、按修订设计带失败 key（供按批次导出）；
+	// SSE 全文则仍然不含 key。
 	req := httptest.NewRequest(http.MethodGet, "/api/import-batches", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("查询导入记录应 200: %d %s", rec.Code, rec.Body)
-	}
-	if strings.Contains(rec.Body.String(), "fake-key-") {
-		t.Fatalf("导入记录响应泄漏了 sessionKey: %s", rec.Body)
 	}
 	var list struct {
 		Batches []struct {
@@ -101,10 +99,11 @@ func TestImportStreamIndexesAndRecords(t *testing.T) {
 			Imported int `json:"imported"`
 			Failed   int `json:"failed"`
 			Items    []struct {
-				ItemIndex int    `json:"item_index"`
-				Email     string `json:"email"`
-				OK        bool   `json:"ok"`
-				Reason    string `json:"reason"`
+				ItemIndex  int    `json:"item_index"`
+				Email      string `json:"email"`
+				OK         bool   `json:"ok"`
+				Reason     string `json:"reason"`
+				SessionKey string `json:"session_key"`
 			} `json:"items"`
 		} `json:"batches"`
 	}
@@ -118,10 +117,15 @@ func TestImportStreamIndexesAndRecords(t *testing.T) {
 	if b.Total != 3 || b.Imported != 0 || b.Failed != 3 || len(b.Items) != 3 {
 		t.Fatalf("批次计数异常: %+v", b)
 	}
+	// 记录按设计带失败 key：item_index 能对回输入里的具体 key（供按批次导出重试）。
+	wantKeys := map[int]string{0: "fake-key-甲", 1: "fake-key-乙", 2: "fake-key-丙"}
 	got := map[int]bool{}
 	for _, item := range b.Items {
 		if item.OK || item.Email != "" || item.Reason != "查询账号信息失败" {
 			t.Fatalf("明细应为查询失败: %+v", item)
+		}
+		if item.SessionKey != wantKeys[item.ItemIndex] {
+			t.Fatalf("失败明细应带对应的 sessionKey: index=%d got=%q want=%q", item.ItemIndex, item.SessionKey, wantKeys[item.ItemIndex])
 		}
 		got[item.ItemIndex] = true
 	}

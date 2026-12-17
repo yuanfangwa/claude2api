@@ -37,7 +37,8 @@
 
 ### 批次详情记录（2026-12-17 追加，用户提出"加一个导入批次详情记录？"）
 
-8. 新表两张（AutoMigrate，同 `account_events` 先例）：`import_batches`（id/created_at/total/imported/failed/proxy_group_id）与 `import_batch_items`（id/batch_id/item_index/email/ok/reason）。**不存原始 sessionKey**——失败的死 key 落库等于留一堆陈旧凭证（我的裁定，用户可否决）；重试靠弹窗"填回"。
+8. 新表两张（AutoMigrate，同 `account_events` 先例）：`import_batches`（id/created_at/total/imported/failed/proxy_group_id）与 `import_batch_items`（id/batch_id/item_index/email/ok/reason）。~~不存原始 sessionKey~~
+   **修订（2026-12-17 追加，用户提出"按批次导出到剪贴板，以逗号分隔"并确认）**：失败条目拿不到邮箱、唯一身份是 sessionKey，故 `import_batch_items` 增加 `session_key` 列**只存失败条目**的 key（成功条目的 key 已在账号表，不重复落库；100 批自动裁剪兜底）；「导入记录」弹窗每批加「复制失败 sessionKey」按钮，失败 key 以半角逗号连接写入剪贴板。记录 UI 仍以「第 N 个 sessionKey」指代、key 只进剪贴板；`GET /api/import-batches` 按设计带失败 key（管理接口 AdminAuth 保护，原"输出不含 key"约束相应修订：**SSE 流仍不得含 key**）。
 9. 落库时机：批次 SSE 流的 done 事件前，由 handler 把整批结果写入（成功+失败都记，email 未知时置空串）；写完把批次日志顺带打进 slog（现状已有汇总行，保持）。
 10. 保留策略：只留最近 100 批，插入后裁剪更旧的（比照日志保留思路，防表无限涨）。
 11. 查询接口 `GET /api/import-batches`：返回最近若干批（默认 20），每批带 items 明细；响应不含 key、不含凭据。

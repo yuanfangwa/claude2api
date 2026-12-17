@@ -8,7 +8,7 @@ func TestInsertAndListImportBatch(t *testing.T) {
 	batch := &ImportBatch{Total: 3, Imported: 2, Failed: 1, ProxyGroupID: 7}
 	items := []ImportBatchItem{
 		{ItemIndex: 2, Email: "c@x", OK: true},
-		{ItemIndex: 0, Email: "", OK: false, Reason: "查询账号信息失败"},
+		{ItemIndex: 0, Email: "", OK: false, Reason: "查询账号信息失败", SessionKey: "fake-key-甲"},
 		{ItemIndex: 1, Email: "b@x", OK: true},
 	}
 	id, err := InsertImportBatch(batch, items, 100)
@@ -39,6 +39,13 @@ func TestInsertAndListImportBatch(t *testing.T) {
 	}
 	if got.Items[0].OK || got.Items[0].Email != "" || got.Items[0].Reason != "查询账号信息失败" {
 		t.Fatalf("失败明细应无邮箱带原因: %+v", got.Items[0])
+	}
+	// 失败条目按修订设计存 sessionKey（供按批次导出）；成功条目不重复落库。
+	if got.Items[0].SessionKey != "fake-key-甲" {
+		t.Fatalf("失败明细应带 sessionKey 供导出: %+v", got.Items[0])
+	}
+	if got.Items[1].SessionKey != "" || got.Items[2].SessionKey != "" {
+		t.Fatalf("成功明细不应存 sessionKey: %+v %+v", got.Items[1], got.Items[2])
 	}
 	if !got.Items[1].OK || got.Items[1].Email != "b@x" || got.Items[2].Email != "c@x" {
 		t.Fatalf("成功明细应带邮箱: %+v %+v", got.Items[1], got.Items[2])

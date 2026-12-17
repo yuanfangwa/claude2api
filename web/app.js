@@ -2194,7 +2194,9 @@ function closeAccountEvents() {
 
 // ---- 导入记录 ----
 // 每批一块卡片：头行汇总，失败明细常显（email 或 第 N 个 sessionKey + 原因），
-// 成功明细折叠（原生 details，零 JS）。记录不含 sessionKey，email 空即"key 查询失败"。
+// 成功明细折叠（原生 details，零 JS）。记录不含成功条目的 sessionKey；
+// 失败条目的 key 按修订设计入库，供「复制失败 sessionKey」导出重试。
+let importBatchesCache = [];
 
 async function openImportBatches() {
   $("#import-batches-mask").classList.remove("hidden");
@@ -2202,7 +2204,8 @@ async function openImportBatches() {
   body.innerHTML = `<div class="empty">加载中…</div>`;
   try {
     const data = await api("/api/import-batches?limit=20");
-    renderImportBatches(data.batches || []);
+    importBatchesCache = data.batches || [];
+    renderImportBatches(importBatchesCache);
   } catch (e) {
     body.innerHTML = `<div class="empty">加载失败: ${esc(e.message)}</div>`;
   }
@@ -2217,6 +2220,7 @@ function renderImportBatches(batches) {
   body.innerHTML = batches
     .map((b) => {
       const failures = b.items.filter((it) => !it.ok);
+      const failedKeys = failures.filter((it) => it.session_key);
       const okCount = b.items.length - failures.length;
       const failureRows = failures
         .map(
@@ -2233,17 +2237,33 @@ function renderImportBatches(batches) {
             .join("")}</div></details>`
         : "";
       const groupLabel = b.proxy_group_id ? groupById(b.proxy_group_id)?.name || `#${b.proxy_group_id}` : "全局（不分组）";
+      // 失败 key 已入库的批次才给导出按钮（旧批次/无 key 的批次没有可导内容）。
+      const copyBtn = failedKeys.length
+        ? `<button class="btn-link" data-copy-failed-keys="${Number(b.id)}">复制失败 sessionKey</button>`
+        : "";
       return `<div class="import-batch">
         <div class="import-batch-head">
           <span class="mono">${esc(fmtTime(b.created_at))}</span>
           <span>成功 ${b.imported} / 失败 ${b.failed} / 共 ${b.total}</span>
           <span class="batch-group-from">默认分组：${esc(groupLabel)}</span>
+          ${copyBtn}
         </div>
         ${failures.length ? `<div class="import-batch-fails">${failureRows}</div>` : ""}
         ${okDetails}
       </div>`;
     })
     .join("");
+}
+
+// copyFailedKeys 把一批的失败 sessionKey 用半角逗号连接写入剪贴板（照"复制模型"先例）。
+function copyFailedKeys(batchID) {
+  const batch = importBatchesCache.find((b) => Number(b.id) === Number(batchID));
+  const keys = (batch?.items || []).filter((it) => !it.ok && it.session_key).map((it) => it.session_key);
+  if (!keys.length) return;
+  navigator.clipboard?.writeText(keys.join(",")).then(
+    () => showMsg(`已复制 ${keys.length} 个失败的 sessionKey（逗号分隔）`, "ok"),
+    () => showMsg("复制失败，请手动选择", "err"),
+  );
 }
 
 function closeImportBatches() {
@@ -2794,6 +2814,10 @@ $("#account-events-mask").addEventListener("click", (e) => {
   if (e.target === $("#account-events-mask")) closeAccountEvents();
 });
 $("#btn-import-batches").addEventListener("click", openImportBatches);
+$("#import-batches-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-copy-failed-keys]");
+  if (btn) copyFailedKeys(btn.dataset.copyFailedKeys);
+});
 for (const id of ["#btn-import-batches-close", "#import-batches-close"]) {
   $(id).addEventListener("click", closeImportBatches);
 }

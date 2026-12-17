@@ -64,7 +64,12 @@ func AdminImportAccounts(c *gin.Context) {
 		} else {
 			failed++
 		}
-		records = append(records, repository.ImportBatchItem{ItemIndex: result.index, Email: result.email, OK: ok, Reason: result.err})
+		record := repository.ImportBatchItem{ItemIndex: result.index, Email: result.email, OK: ok, Reason: result.err}
+		if !ok {
+			// 失败条目才落 key（修订设计：记录的失败 key 供「按批次导出」重试）。
+			record.SessionKey = result.key
+		}
+		records = append(records, record)
 		send("progress", gin.H{"total": len(items), "completed": imported + failed, "imported": imported, "failed": failed, "index": result.index, "email": result.email, "error": result.err})
 	}
 	// 批次留痕不是关键路径：写失败只报警，导入结果照常返回。明细不含 sessionKey。
@@ -116,8 +121,11 @@ type importResult struct {
 	// index 是该条目在去重后 items 里的下标：前端按同一规则切分输入，
 	// 靠它把失败事件对回输入框里的具体 key（SSE 乱序，顺序不可依赖）。
 	index int
+	// key 只用于失败条目落批次记录（按 2026-12-17 修订设计，供事后导出重试）；
+	// SSE 事件不带 key。
 	email string
 	err   string
+	key   string
 }
 
 func importAccounts(items []string) <-chan importResult {
@@ -140,13 +148,13 @@ func importAccounts(items []string) <-chan importResult {
 					if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
 						message = "sessionKey 已失效或格式错误"
 					}
-					results <- importResult{index: i, err: message}
+					results <- importResult{index: i, err: message, key: key}
 					return
 				}
 				now := time.Now().UTC()
 				if err := repository.UpsertAccount(&repository.Account{Email: info.Email, OrgUUID: info.OrgUUID, Cookies: map[string]string{"sessionKey": key}, Status: "active", SubscriptionPlan: info.SubscriptionPlan, Models: info.Models, ModelsUpdatedAt: &now}); err != nil {
 					slog.Warn("[导入] 保存账号失败", "email", info.Email, "err", err)
-					results <- importResult{index: i, email: info.Email, err: "保存账号失败"}
+					results <- importResult{index: i, email: info.Email, err: "保存账号失败", key: key}
 					return
 				}
 				results <- importResult{index: i, email: info.Email}
