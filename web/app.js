@@ -2189,6 +2189,64 @@ function closeAccountEvents() {
   $("#account-events-mask").classList.add("hidden");
 }
 
+// ---- 导入记录 ----
+// 每批一块卡片：头行汇总，失败明细常显（email 或 第 N 个 sessionKey + 原因），
+// 成功明细折叠（原生 details，零 JS）。记录不含 sessionKey，email 空即"key 查询失败"。
+
+async function openImportBatches() {
+  $("#import-batches-mask").classList.remove("hidden");
+  const body = $("#import-batches-body");
+  body.innerHTML = `<div class="empty">加载中…</div>`;
+  try {
+    const data = await api("/api/import-batches?limit=20");
+    renderImportBatches(data.batches || []);
+  } catch (e) {
+    body.innerHTML = `<div class="empty">加载失败: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderImportBatches(batches) {
+  const body = $("#import-batches-body");
+  if (!batches.length) {
+    body.innerHTML = `<div class="empty">还没有导入记录</div>`;
+    return;
+  }
+  body.innerHTML = batches
+    .map((b) => {
+      const failures = b.items.filter((it) => !it.ok);
+      const okCount = b.items.length - failures.length;
+      const failureRows = failures
+        .map(
+          (it) => `<div class="import-failure-row">
+            <span class="import-failure-who">${esc(it.email || `第 ${Number(it.item_index) + 1} 个 sessionKey`)}</span>
+            <span class="batch-group-from">${esc(it.reason || "—")}</span>
+          </div>`,
+        )
+        .join("");
+      const okDetails = okCount
+        ? `<details class="import-batch-ok"><summary>成功 ${okCount} 个</summary><div class="import-batch-ok-list mono">${b.items
+            .filter((it) => it.ok)
+            .map((it) => `<div>${esc(it.email)}</div>`)
+            .join("")}</div></details>`
+        : "";
+      const groupLabel = b.proxy_group_id ? groupById(b.proxy_group_id)?.name || `#${b.proxy_group_id}` : "全局（不分组）";
+      return `<div class="import-batch">
+        <div class="import-batch-head">
+          <span class="mono">${esc(fmtTime(b.created_at))}</span>
+          <span>成功 ${b.imported} / 失败 ${b.failed} / 共 ${b.total}</span>
+          <span class="batch-group-from">默认分组：${esc(groupLabel)}</span>
+        </div>
+        ${failures.length ? `<div class="import-batch-fails">${failureRows}</div>` : ""}
+        ${okDetails}
+      </div>`;
+    })
+    .join("");
+}
+
+function closeImportBatches() {
+  $("#import-batches-mask").classList.add("hidden");
+}
+
 function openGroupAssign(email) {
   const a = ACCOUNTS.find((x) => x.email === email);
   if (!a) return;
@@ -2732,6 +2790,13 @@ for (const id of ["#btn-account-events-close", "#account-events-close"]) {
 $("#account-events-mask").addEventListener("click", (e) => {
   if (e.target === $("#account-events-mask")) closeAccountEvents();
 });
+$("#btn-import-batches").addEventListener("click", openImportBatches);
+for (const id of ["#btn-import-batches-close", "#import-batches-close"]) {
+  $(id).addEventListener("click", closeImportBatches);
+}
+$("#import-batches-mask").addEventListener("click", (e) => {
+  if (e.target === $("#import-batches-mask")) closeImportBatches();
+});
 for (const id of ["#btn-group-assign-cancel", "#group-assign-close"]) {
   $(id).addEventListener("click", closeGroupAssign);
 }
@@ -2782,6 +2847,8 @@ document.addEventListener("keydown", (e) => {
     $("#batch-group-mask").classList.add("hidden");
     if (!$("#sub-delete-mask").classList.contains("hidden"))
       closeSubDeleteModal();
+    if (!$("#import-batches-mask").classList.contains("hidden"))
+      closeImportBatches();
   }
 });
 

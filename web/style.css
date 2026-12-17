@@ -2396,6 +2396,43 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
   white-space: nowrap;
 }
 
+/* 导入记录弹窗：每批一张卡片（头行汇总 + 失败常显 + 成功折叠）。 */
+.import-batches {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.import-batch {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.import-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.import-batch-fails {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.import-batch-ok {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.import-batch-ok summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.import-batch-ok-list {
+  margin-top: 6px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
 /* 表格操作下拉（账号表与分组表共用） */
 .actions-menu {
   position: relative;
