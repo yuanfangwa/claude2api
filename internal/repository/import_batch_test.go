@@ -73,6 +73,13 @@ func TestImportBatchPrune(t *testing.T) {
 			t.Fatalf("旧批次的明细应一并裁剪: %+v", b)
 		}
 	}
+	// 直接数表：明细必须与批次一起裁到恰好 100 条，且不允许出现孤儿明细。
+	var items, orphans int64
+	db.Model(&ImportBatchItem{}).Count(&items)
+	db.Model(&ImportBatchItem{}).Where("batch_id NOT IN (SELECT id FROM import_batches)").Count(&orphans)
+	if items != 100 || orphans != 0 {
+		t.Fatalf("裁剪后明细应恰 100 条且无孤儿: items=%d orphans=%d", items, orphans)
+	}
 }
 
 func TestListImportBatchesEmpty(t *testing.T) {

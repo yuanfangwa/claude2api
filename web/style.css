@@ -2397,6 +2397,25 @@ body[data-page="login"] .lang-toggle:hover { background: var(--hover); color: va
 }
 
 /* 导入记录弹窗：每批一张卡片（头行汇总 + 失败常显 + 成功折叠）。 */
+/* 导入记录弹窗：照移除记录先例——固定 960px、提示固定在顶部、列表区自己滚动
+   （.events-body 的样式只作用于 #account-events-mask，这里必须有自己的一份）。 */
+#import-batches-mask .modal { width: 960px; }
+#import-batches-mask .events-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
+  padding: 18px 22px 22px;
+}
+#import-batches-mask .cfg-hint {
+  flex: none;
+  margin: 0 0 12px;
+}
+#import-batches-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
 .import-batches {
   display: flex;
   flex-direction: column;

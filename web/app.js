@@ -532,8 +532,10 @@ function setProgress(id, completed, total, text = `${completed}/${total}`) {
 }
 
 // importFailedKeys 是本次导入失败条目对应的 key（按 SSE index 从发送前的切分数组取回），
-// 供「填回输入框」重试。切分规则必须与后端 parseImportSessionKeys 的 strings.Fields
-// 一致（按空白切分 + 去重 + 保序），index 才能对回同一行。
+// 供「填回输入框」重试。IMPORT_KEY_SEPARATORS 必须与后端 strings.Fields 的空白集合逐码点
+// 等价（web/import_keys_test.go 钉住这一契约）；发送体用 keys.join("\n")，后端再切分
+// 必然得到同一列表，index 才能对回同一行。
+const IMPORT_KEY_SEPARATORS = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/u;
 let importFailedKeys = [];
 
 // resetImportFailures 清空失败区并把相关按钮恢复初始态。
@@ -565,11 +567,12 @@ async function importAccounts() {
   if (!text.trim()) return showMsg("请输入 sessionKey", "err");
   const btn = $("#btn-import-submit");
   btn.disabled = true;
-  // 与后端 strings.Fields 对齐（空白切分 + 去重 + 保序），index 才能对回同一行。
-  const keys = [...new Set(text.trim().split(/\s+/).filter(Boolean))];
+  // 与后端 strings.Fields 对齐（见 IMPORT_KEY_SEPARATORS 注释）；发送切好的列表，
+  // 后端按同样集合再切，两侧不可能分叉。
+  const keys = [...new Set(text.split(IMPORT_KEY_SEPARATORS).filter(Boolean))];
   resetImportFailures();
   try {
-    const r = await api("/api/accounts/import", "POST", { session_keys: text, proxy_group_id: Number($("#import-proxy-group").value) || 0 }, true);
+    const r = await api("/api/accounts/import", "POST", { session_keys: keys.join("\n"), proxy_group_id: Number($("#import-proxy-group").value) || 0 }, true);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", result;
     while (true) {

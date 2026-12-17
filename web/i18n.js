@@ -390,6 +390,7 @@
     "导入记录": "Import records",
     "还没有导入记录": "No import records yet",
     "关闭导入记录窗口": "Close import records",
+    "每批导入的完整结果（新在前，最多保留 100 批）；sessionKey 本身不入记录，失败且邮箱未知的条目按输入顺序号指代。": "Full results of each import batch (newest first; up to 100 batches are kept). sessionKeys themselves are not recorded; failed entries with an unknown email are referred to by their input order.",
     "连托管分组一起删除（组内账号回到全局代理）": "Delete its managed groups too (accounts fall back to the global proxy)",
     "删除后立即同步剩余订阅，清掉残留的节点与端口": "Sync remaining subscriptions right after deletion to purge leftover nodes and ports",
     "该订阅名下没有托管分组": "This subscription has no managed groups",
