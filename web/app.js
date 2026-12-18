@@ -1047,7 +1047,35 @@ function switchPage(name) {
   if (name === "system") loadConfig();
   if (name === "keys") refreshKeysPage();
   if (name === "proxies") refreshProxiesPage();
-  if (name === "logs") loadLogs();
+  if (name === "logs") { fillLogAccountFilter(); loadLogs(); }
+}
+
+// 日志账号过滤下拉填充：select 在 initAdmin 时已被 TomSelect 接管，需走其 options API
+// （照 fillGroupSelect 先例）。每次切页刷新——新调用会带来新账号；已移除账号的历史日志仍列出。
+async function fillLogAccountFilter() {
+  const select = document.querySelector(".view-admin #logs-account-filter");
+  if (!select) return;
+  let accounts = [];
+  try {
+    const data = await api("/api/logs/accounts");
+    accounts = data.accounts || [];
+  } catch (e) {
+    return; // 拉取失败保留下拉现状，不打断日志页加载
+  }
+  const options = [{ value: "", text: "全部账号" }];
+  for (const a of accounts) {
+    options.push({ value: a.account, text: `${a.account} (${a.count})` });
+  }
+  const target = logsAccount;
+  if (select.tomselect) {
+    const ts = select.tomselect;
+    ts.clearOptions();
+    ts.addOptions(options);
+    ts.setValue(target, true);
+  } else {
+    select.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.text)}</option>`).join("");
+    select.value = target;
+  }
 }
 
 let KEYS = [];
@@ -2391,6 +2419,7 @@ async function saveGroupAssign() {
 let logsPage = 1;
 let logsPageSize = 10;
 let logsTotal = 0;
+let logsAccount = "";
 const fmtSeconds = (ms) => ms ? `${(ms / 1000).toFixed(2)} s` : "—";
 const logNumbers = new Intl.NumberFormat("zh-CN");
 
@@ -2398,7 +2427,8 @@ async function loadLogs() {
   const body = $("#logs-body");
   const offset = (logsPage - 1) * logsPageSize;
   try {
-    const data = await api(`/api/logs?limit=${logsPageSize}&offset=${offset}`);
+    const accountParam = logsAccount ? `&account=${encodeURIComponent(logsAccount)}` : "";
+    const data = await api(`/api/logs?limit=${logsPageSize}&offset=${offset}${accountParam}`);
     const logs = data.logs || [];
     logsTotal = data.total || 0;
     $("#logs-stats").textContent = `共 ${logNumbers.format(logsTotal)} 次调用`;
@@ -2673,6 +2703,11 @@ $("#logs-check-all").addEventListener("change", (e) => {
 });
 $("#logs-page-size").addEventListener("change", (e) => {
   logsPageSize = Number(e.target.value) || 10;
+  logsPage = 1;
+  loadLogs();
+});
+$("#logs-account-filter").addEventListener("change", (e) => {
+  logsAccount = e.target.value;
   logsPage = 1;
   loadLogs();
 });
