@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"claude2api/internal/adapter"
@@ -18,6 +19,15 @@ import (
 // NewMainEngine 构造主站引擎。
 func NewMainEngine() *gin.Engine {
 	r := gin.Default()
+	// 静态页与资源不做启发式缓存：管理后台部署频繁，浏览器拿旧 JS 会出现
+	// "功能没生效/样式不对"的假故障（2026-12-18 用户实测中招）。no-cache = 可缓存
+	// 但每次必须回源验证；管理后台体量小，全量重拉无压力。
+	r.Use(func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/" || strings.HasPrefix(c.Request.URL.Path, "/static/")) {
+			c.Header("Cache-Control", "no-cache")
+		}
+		c.Next()
+	})
 	r.GET("/api/version", handler.AppVersion)
 	r.GET("/api/changelog", handler.AppChangelog)
 
