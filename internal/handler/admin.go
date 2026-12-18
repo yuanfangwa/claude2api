@@ -53,14 +53,16 @@ func AdminImportAccounts(c *gin.Context) {
 		c.Writer.Flush()
 	}
 	imported, failed := 0, 0
-	importedEmails := make([]string, 0)
+	newAccountEmails := make([]string, 0)
 	records := make([]repository.ImportBatchItem, 0, len(items))
 	send("progress", gin.H{"total": len(items), "completed": 0, "imported": 0, "failed": 0})
 	for result := range importAccounts(items) {
 		ok := result.err == ""
 		if ok {
 			imported++
-			importedEmails = append(importedEmails, result.email)
+			// 默认分组只绑定本次新建的账号：老号重导仅更新凭证/状态，
+			// 分组保持不动（否则出口节点被导入动作悄悄改掉）。
+			newAccountEmails = importGroupTargets(newAccountEmails, result)
 		} else {
 			failed++
 		}
@@ -76,11 +78,11 @@ func AdminImportAccounts(c *gin.Context) {
 	if _, err := repository.InsertImportBatch(&repository.ImportBatch{Total: len(items), Imported: imported, Failed: failed, ProxyGroupID: body.ProxyGroupID}, records, maxImportBatchesKept); err != nil {
 		slog.Warn("[导入] 批次记录写入失败", "err", err)
 	}
-	if body.ProxyGroupID > 0 && len(importedEmails) > 0 {
-		bindImportedAccounts(importedEmails, body.ProxyGroupID)
+	if body.ProxyGroupID > 0 && len(newAccountEmails) > 0 {
+		bindImportedAccounts(newAccountEmails, body.ProxyGroupID)
 	}
 	send("done", gin.H{"done": true, "total": len(items), "imported": imported, "failed": failed})
-	slog.Info("[导入] 批量导入完成", "total", len(items), "imported", imported, "failed", failed, "group_id", body.ProxyGroupID)
+	slog.Info("[导入] 批量导入完成", "total", len(items), "imported", imported, "failed", failed, "new_accounts", len(newAccountEmails), "group_id", body.ProxyGroupID)
 }
 
 // maxImportBatchesKept 是导入批次记录的保留批数，写批后裁掉更旧的。
@@ -105,6 +107,16 @@ func bindImportedAccounts(emails []string, groupID int64) {
 	slog.Info("[导入] 已绑定默认分组", "count", len(emails), "group_id", groupID)
 }
 
+// importGroupTargets 往绑定名单里追加本次新建的账号邮箱：仅 created 且导入成功的
+// 条目入选。老号 upsert 成功但 created=false，不出现在名单里——repository 层
+// UpsertAccount 本就不动分组（见其注释），这里对齐同一意图。
+func importGroupTargets(emails []string, r importResult) []string {
+	if r.err == "" && r.created {
+		return append(emails, r.email)
+	}
+	return emails
+}
+
 func parseImportSessionKeys(text string) []string {
 	seen := map[string]bool{}
 	items := []string{}
@@ -126,6 +138,9 @@ type importResult struct {
 	email string
 	err   string
 	key   string
+	// created 标记该条目是否新建了账号（区别于重导更新老号）：
+	// 默认分组绑定只作用于新建账号。
+	created bool
 }
 
 func importAccounts(items []string) <-chan importResult {
@@ -152,12 +167,14 @@ func importAccounts(items []string) <-chan importResult {
 					return
 				}
 				now := time.Now().UTC()
+				// upsert 前一刻判定存在性：老号重导（更新凭证）不得触发默认分组绑定。
+				created := repository.AccountByEmail(info.Email) == nil
 				if err := repository.UpsertAccount(&repository.Account{Email: info.Email, OrgUUID: info.OrgUUID, Cookies: map[string]string{"sessionKey": key}, Status: "active", SubscriptionPlan: info.SubscriptionPlan, Models: info.Models, ModelsUpdatedAt: &now}); err != nil {
 					slog.Warn("[导入] 保存账号失败", "email", info.Email, "err", err)
 					results <- importResult{index: i, email: info.Email, err: "保存账号失败", key: key}
 					return
 				}
-				results <- importResult{index: i, email: info.Email}
+				results <- importResult{index: i, email: info.Email, created: created}
 			})
 		}
 		wg.Wait()

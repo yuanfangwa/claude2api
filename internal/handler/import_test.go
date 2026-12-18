@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"claude2api/internal/repository"
 )
 
 // parseSSEEvents 把 SSE 响应体按事件切开，抽出每条 data: 行的 JSON。
@@ -131,5 +133,52 @@ func TestImportStreamIndexesAndRecords(t *testing.T) {
 	}
 	if len(got) != 3 || !got[0] || !got[1] || !got[2] {
 		t.Fatalf("明细 item_index 应为 {0,1,2}: %v", got)
+	}
+}
+
+// TestImportBindsGroupOnlyForNewAccounts 钉住 2026-12-18 修复：导入选默认分组
+// 只对本次新建的账号生效，重导的老号保持原分组（出口节点不被改动）。
+func TestImportBindsGroupOnlyForNewAccounts(t *testing.T) {
+	setupGroupTest(t)
+	groupA := &repository.ProxyGroup{Name: "原出口", ProxyURL: "http://a:1", Enabled: true}
+	if err := repository.UpsertProxyGroup(groupA); err != nil {
+		t.Fatal(err)
+	}
+	groupB := &repository.ProxyGroup{Name: "默认组", ProxyURL: "http://b:2", Enabled: true}
+	if err := repository.UpsertProxyGroup(groupB); err != nil {
+		t.Fatal(err)
+	}
+	// 老号已在库且归属原出口组。
+	if err := repository.UpsertAccount(&repository.Account{Email: "old@example.com", Status: "active", ProxyGroupID: groupA.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// 新号：模拟 importAccounts 已 upsert 入库（尚未分组）的时序。
+	for _, email := range []string{"new@example.com", "new2@example.com"} {
+		if err := repository.UpsertAccount(&repository.Account{Email: email, Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 模拟一次导入的结果流：老号（upsert 更新）、新号×2、失败×1。
+	targets := []string{}
+	targets = importGroupTargets(targets, importResult{email: "old@example.com"})
+	targets = importGroupTargets(targets, importResult{email: "new@example.com", created: true})
+	targets = importGroupTargets(targets, importResult{err: "查询账号信息失败"})
+	targets = importGroupTargets(targets, importResult{email: "new2@example.com", created: true})
+
+	if len(targets) != 2 || targets[0] != "new@example.com" || targets[1] != "new2@example.com" {
+		t.Fatalf("绑定名单应只含新建账号且保持顺序: %v", targets)
+	}
+	bindImportedAccounts(targets, groupB.ID)
+
+	old := repository.AccountByEmail("old@example.com")
+	if old == nil || old.ProxyGroupID != groupA.ID {
+		t.Fatalf("老号分组不得被导入改动: %+v", old)
+	}
+	for _, email := range []string{"new@example.com", "new2@example.com"} {
+		a := repository.AccountByEmail(email)
+		if a == nil || a.ProxyGroupID != groupB.ID {
+			t.Fatalf("新号应绑定默认分组 %d: %+v", groupB.ID, a)
+		}
 	}
 }
