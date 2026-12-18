@@ -65,3 +65,33 @@ func TestLatestAccountEvent(t *testing.T) {
 		t.Fatalf("应只取该账号最新的一条: %+v", got)
 	}
 }
+
+func TestAccountEventGroupNameRoundTrip(t *testing.T) {
+	setupTestDB(t)
+	if err := InsertAccountEvent(&AccountEvent{
+		Email: "g@x", Action: "removed", Reason: "会话失效", Source: "refresh", GroupName: "Tw-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last := LatestAccountEvent("g@x")
+	if last == nil || last.GroupName != "Tw-1" {
+		t.Fatalf("group_name 应 round-trip 为 Tw-1，得到 %+v", last)
+	}
+}
+
+func TestAccountGroupNameResolution(t *testing.T) {
+	setupTestDB(t)
+	if got := (Account{ProxyGroupID: 0}).GroupName(); got != "全局" {
+		t.Fatalf("全局池应得 全局，得到 %q", got)
+	}
+	g := &ProxyGroup{Name: "Tw-2", ProxyURL: "socks5://10.0.0.9:1082", Enabled: true}
+	if err := UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Account{ProxyGroupID: g.ID}).GroupName(); got != "Tw-2" {
+		t.Fatalf("应得组名 Tw-2，得到 %q", got)
+	}
+	if got := (Account{ProxyGroupID: 99999}).GroupName(); got != "" {
+		t.Fatalf("已删组应得空串，得到 %q", got)
+	}
+}

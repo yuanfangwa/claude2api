@@ -205,10 +205,15 @@ func AdminDeleteAccount(c *gin.Context) {
 		Email string `json:"email"`
 	}
 	_ = c.ShouldBindJSON(&body)
+	// 组名快照在删除前取：账号行删掉后组归属无从考证。
+	groupName := ""
+	if acct := repository.AccountByEmail(body.Email); acct != nil {
+		groupName = acct.GroupName()
+	}
 	removed := repository.DeleteAccount(body.Email)
 	if removed > 0 {
 		// 审计：手动删除也要可查，与刷新自动移除共用一张事件表。
-		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: body.Email, Action: "removed", Reason: "手动删除", Source: "manual"}); err != nil {
+		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: body.Email, Action: "removed", Reason: "手动删除", Source: "manual", GroupName: groupName}); err != nil {
 			slog.Warn("[删除] 审计写入失败", "email", body.Email, "err", err)
 		}
 	}
@@ -217,14 +222,23 @@ func AdminDeleteAccount(c *gin.Context) {
 }
 
 func AdminDeleteExpired(c *gin.Context) {
-	emails := repository.DeleteAccountsByStatus([]string{"expired"})
-	for _, email := range emails {
-		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: email, Action: "removed", Reason: "一键删除失效账号", Source: "manual"}); err != nil {
-			slog.Warn("[删除] 审计写入失败", "email", email, "err", err)
+	removed := repository.DeleteAccountsByStatus([]string{"expired"})
+	for _, acct := range removed {
+		if err := repository.InsertAccountEvent(&repository.AccountEvent{Email: acct.Email, Action: "removed", Reason: "一键删除失效账号", Source: "manual", GroupName: acct.GroupName()}); err != nil {
+			slog.Warn("[删除] 审计写入失败", "email", acct.Email, "err", err)
 		}
 	}
-	slog.Info("[删除] 一键删除失效账号", "count", len(emails))
-	c.JSON(http.StatusOK, gin.H{"removed": len(emails), "emails": emails})
+	slog.Info("[删除] 一键删除失效账号", "count", len(removed))
+	c.JSON(http.StatusOK, gin.H{"removed": len(removed), "emails": accountEmails(removed)})
+}
+
+// accountEmails 从账号对象列表提取 email（响应体沿用 emails 字段形状）。
+func accountEmails(accounts []repository.Account) []string {
+	out := make([]string, 0, len(accounts))
+	for _, a := range accounts {
+		out = append(out, a.Email)
+	}
+	return out
 }
 
 // AdminListAccountEvents 返回最近的账号事件审计记录（新在前）。

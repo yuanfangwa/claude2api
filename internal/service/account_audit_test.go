@@ -83,3 +83,17 @@ func TestRefreshAccountAuditCoversOutcomes(t *testing.T) {
 		}
 	})
 }
+
+// TestRefreshErrorEventCarriesGroupName：刷新查询失败（error 事件）也带组名快照，
+// 账号在全局池时为字面量"全局"。
+func TestRefreshErrorEventCarriesGroupName(t *testing.T) {
+	setupAuditTest(t, errors.New("连接被中断"))
+	RefreshAccount("a@example.com")
+	e := lastEvent(t)
+	if e.Action != "error" {
+		t.Fatalf("应为 error 事件: %+v", e)
+	}
+	if e.GroupName != "全局" {
+		t.Fatalf("error 事件应带 全局，得到 %q", e.GroupName)
+	}
+}

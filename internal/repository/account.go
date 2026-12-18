@@ -139,14 +139,26 @@ func DeleteAccount(email string) int {
 	return int(res.RowsAffected)
 }
 
-// DeleteAccountsByStatus 按状态删除账号。
-func DeleteAccountsByStatus(statuses []string) []string {
-	removed := make([]string, 0)
+// GroupName 返回账号所在代理组的组名快照文案：全局池="全局"，组已删=空串（UI 显示 —）。
+// 事件审计在账号删除前用它落组名，service/handler 共用这一处解析。
+func (a Account) GroupName() string {
+	if a.ProxyGroupID == 0 {
+		return "全局"
+	}
+	if g, ok := ProxyGroupByID(a.ProxyGroupID); ok {
+		return g.Name
+	}
+	return ""
+}
+
+// DeleteAccountsByStatus 按状态删除账号，返回被删的账号对象（含删除时刻的组归属，供审计）。
+func DeleteAccountsByStatus(statuses []string) []Account {
+	removed := make([]Account, 0)
 	for _, a := range LoadAccounts() {
 		for _, s := range statuses {
 			if a.Status == s {
 				if db.Where("email = ?", a.Email).Delete(&Account{}).Error == nil {
-					removed = append(removed, a.Email)
+					removed = append(removed, a)
 				}
 				break
 			}

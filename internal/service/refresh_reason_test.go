@@ -182,25 +182,25 @@ func TestAccountEventDeduplicatesRepeatedStatus(t *testing.T) {
 	count := func() int { return len(repository.ListAccountEvents(100)) }
 
 	// 状态巡检每个周期都会把同一个失败账号再查一遍：同样的失败只留一条。
-	recordAccountEvent("a@x", "error", "连接被中断", "refresh")
-	recordAccountEvent("a@x", "error", "连接被中断", "refresh")
+	recordAccountEvent("a@x", "error", "连接被中断", "refresh", "全局")
+	recordAccountEvent("a@x", "error", "连接被中断", "refresh", "全局")
 	if got := count(); got != 1 {
 		t.Fatalf("重复的失败只应留一条: %d", got)
 	}
 	// 原因变了、事件变了，都值得再记一条。
-	recordAccountEvent("a@x", "error", "出口超时", "refresh")
-	recordAccountEvent("a@x", "expired", "会话失效", "refresh")
+	recordAccountEvent("a@x", "error", "出口超时", "refresh", "全局")
+	recordAccountEvent("a@x", "expired", "会话失效", "refresh", "全局")
 	if got := count(); got != 3 {
 		t.Fatalf("原因或事件变化应各记一条: %d", got)
 	}
 	// 移除不受去重限制：每次移除都必须可查（重新导入后再删一次也要留痕）。
-	recordAccountEvent("a@x", "removed", "手动删除", "manual")
-	recordAccountEvent("a@x", "removed", "手动删除", "manual")
+	recordAccountEvent("a@x", "removed", "手动删除", "manual", "全局")
+	recordAccountEvent("a@x", "removed", "手动删除", "manual", "全局")
 	if got := count(); got != 5 {
 		t.Fatalf("移除记录每次都应保留: %d", got)
 	}
 	// 移除之后再次出现同样的失败，是新的一段生命周期，照常记录。
-	recordAccountEvent("a@x", "expired", "会话失效", "refresh")
+	recordAccountEvent("a@x", "expired", "会话失效", "refresh", "全局")
 	if got := count(); got != 6 {
 		t.Fatalf("移除之后的状态变化应记录: %d", got)
 	}

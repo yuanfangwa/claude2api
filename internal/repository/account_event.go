@@ -13,6 +13,9 @@ type AccountEvent struct {
 	Action string `json:"action" gorm:"not null;default:''"`
 	Reason string `json:"reason" gorm:"not null;default:''"`
 	Source string `json:"source" gorm:"not null;default:''"`
+	// GroupName 是事件发生时账号所在代理组的组名快照（"全局"=全局池，空串=组已删/未记录）。
+	// 组会被删除或改名，存 ID 会成孤儿；审计是不可变历史，存快照组名自解释。
+	GroupName string `json:"group_name" gorm:"not null;default:''"`
 	// CreatedAt 是事件发生时刻（UTC 字符串）。
 	CreatedAt string `json:"created_at" gorm:"not null;default:''"`
 }

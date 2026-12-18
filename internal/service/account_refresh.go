@@ -142,17 +142,18 @@ func refreshFailed(account *repository.Account, err error) RefreshOutcome {
 
 	if err != nil && strings.Contains(err.Error(), "account_session_invalid") {
 		if config.Get().RemoveInvalidAccount {
+			groupName := account.GroupName()
 			repository.DeleteAccount(account.Email)
-			recordAccountEvent(account.Email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "refresh")
+			recordAccountEvent(account.Email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "refresh", groupName)
 			slog.Warn("[账号刷新] 会话失效，已移除账号", "email", account.Email)
 			return RefreshOutcome{Removed: true}
 		}
 		repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "expired"; a.LastError = reason })
-		recordAccountEvent(account.Email, "expired", ReasonSessionInvalid+"，已标记过期（未开启自动移除）", "refresh")
+		recordAccountEvent(account.Email, "expired", ReasonSessionInvalid+"，已标记过期（未开启自动移除）", "refresh", account.GroupName())
 		return RefreshOutcome{Account: repository.AccountByEmail(account.Email)}
 	}
 
 	repository.UpdateAccount(account.Email, func(a *repository.Account) { a.Status = "error"; a.LastError = reason })
-	recordAccountEvent(account.Email, "error", "刷新查询失败："+reason, "refresh")
+	recordAccountEvent(account.Email, "error", "刷新查询失败："+reason, "refresh", account.GroupName())
 	return RefreshOutcome{Account: repository.AccountByEmail(account.Email)}
 }

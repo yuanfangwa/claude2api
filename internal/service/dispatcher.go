@@ -125,10 +125,15 @@ func conversationCleanupDue(err error) bool {
 
 // removeInvalidAccountOnSessionError 在建会话确认会话失效时移除账号并写审计事件。
 // 与刷新路径（refreshFailed）和手动删除共用一张事件表；source=api 标明失效是
-// 请求路径发现的，补上此前只删账号不记审计的遗漏。
+// 请求路径发现的，补上此前只删账号不记审计的遗漏。组名快照必须在删除前取——
+// 账号行删掉后组归属无从考证。
 func removeInvalidAccountOnSessionError(email string) {
+	groupName := ""
+	if acct := repository.AccountByEmail(email); acct != nil {
+		groupName = acct.GroupName()
+	}
 	repository.DeleteAccount(email)
-	recordAccountEvent(email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "api")
+	recordAccountEvent(email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "api", groupName)
 	slog.Warn("[API] 会话失效，已立即移除账号", "email", email)
 }
 
