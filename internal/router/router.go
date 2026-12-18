@@ -63,7 +63,6 @@ func NewMainEngine() *gin.Engine {
 	admin.POST("/mihomo/stop", handler.AdminMihomoStop)
 
 	admin.GET("/logs", handler.AdminListLogs)
-	admin.GET("/logs/accounts", handler.AdminListLogAccounts)
 	admin.GET("/usage", handler.AdminUsage)
 	admin.GET("/logs/:id", handler.AdminGetLog)
 	admin.POST("/logs/delete", handler.AdminDeleteLogs)

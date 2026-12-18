@@ -63,17 +63,6 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
   const $ = (sel) => adminRoot.querySelector(sel);
 
   for (const select of adminRoot.querySelectorAll("select")) {
-    // 日志账号过滤下拉单独初始化：账号可能近两百个，必须保留搜索框（共用配置的
-    // controlInput:null 是为短列表的无搜索样式设的），其余配置与共用一致。
-    if (select.id === "logs-account-filter") {
-      if (!select.tomselect) new TomSelect(select, {
-        copyClassesToDropdown: false,
-        onDelete: () => false,
-        maxOptions: null,
-        onInitialize() { this.control.setAttribute("aria-label", select.getAttribute("aria-label")); },
-      });
-      continue;
-    }
     if (!select.tomselect) new TomSelect(select, {
       controlInput: null,
       copyClassesToDropdown: false,
@@ -1058,35 +1047,7 @@ function switchPage(name) {
   if (name === "system") loadConfig();
   if (name === "keys") refreshKeysPage();
   if (name === "proxies") refreshProxiesPage();
-  if (name === "logs") { fillLogAccountFilter(); loadLogs(); }
-}
-
-// 日志账号过滤下拉填充：select 在 initAdmin 时已被 TomSelect 接管，需走其 options API
-// （照 fillGroupSelect 先例）。每次切页刷新——新调用会带来新账号；已移除账号的历史日志仍列出。
-async function fillLogAccountFilter() {
-  const select = document.querySelector(".view-admin #logs-account-filter");
-  if (!select) return;
-  let accounts = [];
-  try {
-    const data = await api("/api/logs/accounts");
-    accounts = data.accounts || [];
-  } catch (e) {
-    return; // 拉取失败保留下拉现状，不打断日志页加载
-  }
-  const options = [{ value: "", text: "全部账号" }];
-  for (const a of accounts) {
-    options.push({ value: a.account, text: `${a.account} (${a.count})` });
-  }
-  const target = logsAccount;
-  if (select.tomselect) {
-    const ts = select.tomselect;
-    ts.clearOptions();
-    ts.addOptions(options);
-    ts.setValue(target, true);
-  } else {
-    select.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.text)}</option>`).join("");
-    select.value = target;
-  }
+  if (name === "logs") loadLogs();
 }
 
 let KEYS = [];
@@ -2718,11 +2679,20 @@ $("#logs-page-size").addEventListener("change", (e) => {
   logsPage = 1;
   loadLogs();
 });
-$("#logs-account-filter").addEventListener("change", (e) => {
-  logsAccount = e.target.value;
+$("#logs-account-filter").addEventListener("input", debounceLogSearch(() => {
+  logsAccount = document.querySelector("#logs-account-filter").value.trim();
   logsPage = 1;
   loadLogs();
-});
+}));
+
+// 账号搜索防抖：输入停顿 400ms 才查询，避免每敲一个字符就打一次接口。
+function debounceLogSearch(fn) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), 400);
+  };
+}
 $("#logs-pager").addEventListener("click", (e) => {
   const btn = e.target.closest(".page-btn");
   if (!btn || btn.disabled) return;

@@ -328,11 +328,6 @@ func AdminListLogs(c *gin.Context) {
 	})
 }
 
-// AdminListLogAccounts 返回调用日志中出现过的账号与条数（含已移除账号），供过滤下拉。
-func AdminListLogAccounts(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"accounts": repository.DistinctAPILogAccounts()})
-}
-
 func AdminGetLog(c *gin.Context) {
 	id := int64(atoiDefault(c.Param("id"), 0))
 	log, ok := repository.GetAPILog(id)

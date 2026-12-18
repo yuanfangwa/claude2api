@@ -43,7 +43,7 @@ func InsertAPILog(l APILog) {
 	_ = db.Create(&l).Error
 }
 
-// ListAPILogs 返回调用日志；account 非空时按账号精确过滤。
+// ListAPILogs 返回调用日志；account 非空时按账号子串搜索（手输搜索的自然语义）。
 func ListAPILogs(limit, offset int, account string) []APILog {
 	if limit <= 0 {
 		limit = 50
@@ -53,7 +53,7 @@ func ListAPILogs(limit, offset int, account string) []APILog {
 	}
 	q := db.Omit("Request", "Response").Order("id DESC").Limit(limit).Offset(offset)
 	if account != "" {
-		q = q.Where("account = ?", account)
+		q = q.Where("account LIKE ?", "%"+account+"%")
 	}
 	var out []APILog
 	if err := q.Find(&out).Error; err != nil {
@@ -62,30 +62,11 @@ func ListAPILogs(limit, offset int, account string) []APILog {
 	return out
 }
 
-// APILogAccountCount 是调用日志中出现过的账号与其调用条数（含已移除账号）。
-type APILogAccountCount struct {
-	Account string `json:"account"`
-	Count   int    `json:"count"`
-}
-
-// DistinctAPILogAccounts 返回日志里出现过的账号（按条数降序、账号升序），
-// 供账号过滤下拉：已移除账号的历史日志仍在，必须可查。空账号（"未分配"行）
-// 除外——前端用空串当「全部账号」哨兵，返回空串会覆盖该选项文案。
-func DistinctAPILogAccounts() []APILogAccountCount {
-	var out []APILogAccountCount
-	if err := db.Model(&APILog{}).Select("account, COUNT(*) as count").
-		Where("account <> ''").
-		Group("account").Order("count DESC, account ASC").Scan(&out).Error; err != nil {
-		return []APILogAccountCount{}
-	}
-	return out
-}
-
-// CountAPILogs 返回日志数；account 非空时按账号精确过滤。
+// CountAPILogs 返回日志数；account 非空时按账号子串搜索。
 func CountAPILogs(account string) int {
 	q := db.Model(&APILog{})
 	if account != "" {
-		q = q.Where("account = ?", account)
+		q = q.Where("account LIKE ?", "%"+account+"%")
 	}
 	var n int64
 	if err := q.Count(&n).Error; err != nil {

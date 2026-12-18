@@ -452,7 +452,8 @@
     // logs
     "删除选中": "Delete selected",
     "仅保留最近": "Keep only the latest",
-    "按账号过滤调用日志": "Filter call logs by account",
+    "按账号搜索调用日志": "Search call logs by account",
+    "搜索账号": "Search account",
     "条": "entries",
     "清理": "Prune",
     "全选本页": "Select all on this page",

@@ -188,7 +188,7 @@ body {
   font-size: 13px;
 }
 
-/* 日志账号过滤：label 行内排布，下拉定宽——账号可能近两百个，随选中项收缩会窄到无法辨认。 */
+/* 日志账号搜索：label 行内排布，输入框定宽——子串搜索无需完整邮箱，300px 足够显示常见账号。 */
 .logs-account-filter {
   display: inline-flex;
   align-items: center;
@@ -196,9 +196,12 @@ body {
   color: var(--muted);
   font-size: 13px;
 }
-.logs-account-filter .ts-wrapper {
+.logs-account-filter input {
   width: 300px;
-  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  font-size: 13px;
 }
 .logs-keep input {
   width: 72px;
