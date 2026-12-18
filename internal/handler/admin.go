@@ -307,10 +307,16 @@ func AdminDeleteKey(c *gin.Context) {
 func AdminListLogs(c *gin.Context) {
 	limit := atoiDefault(c.Query("limit"), 50)
 	offset := atoiDefault(c.Query("offset"), 0)
+	account := c.Query("account")
 	c.JSON(http.StatusOK, gin.H{
-		"logs":  repository.ListAPILogs(limit, offset),
-		"total": repository.CountAPILogs(),
+		"logs":  repository.ListAPILogs(limit, offset, account),
+		"total": repository.CountAPILogs(account),
 	})
+}
+
+// AdminListLogAccounts 返回调用日志中出现过的账号与条数（含已移除账号），供过滤下拉。
+func AdminListLogAccounts(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"accounts": repository.DistinctAPILogAccounts()})
 }
 
 func AdminGetLog(c *gin.Context) {
