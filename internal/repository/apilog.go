@@ -69,10 +69,12 @@ type APILogAccountCount struct {
 }
 
 // DistinctAPILogAccounts 返回日志里出现过的账号（按条数降序、账号升序），
-// 供账号过滤下拉：已移除账号的历史日志仍在，必须可查。
+// 供账号过滤下拉：已移除账号的历史日志仍在，必须可查。空账号（"未分配"行）
+// 除外——前端用空串当「全部账号」哨兵，返回空串会覆盖该选项文案。
 func DistinctAPILogAccounts() []APILogAccountCount {
 	var out []APILogAccountCount
 	if err := db.Model(&APILog{}).Select("account, COUNT(*) as count").
+		Where("account <> ''").
 		Group("account").Order("count DESC, account ASC").Scan(&out).Error; err != nil {
 		return []APILogAccountCount{}
 	}

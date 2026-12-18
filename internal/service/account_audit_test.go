@@ -97,3 +97,47 @@ func TestRefreshErrorEventCarriesGroupName(t *testing.T) {
 		t.Fatalf("error 事件应带 全局，得到 %q", e.GroupName)
 	}
 }
+
+// withGroupAccount 在 setupAuditTest 之后把测试账号挪进指定组，供组名断言用。
+func withGroupAccount(t *testing.T, name string) {
+	t.Helper()
+	g := &repository.ProxyGroup{Name: name, ProxyURL: "socks5://10.0.0.9:1083", Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	repository.UpdateAccount("a@example.com", func(a *repository.Account) { a.ProxyGroupID = g.ID })
+}
+
+// TestRefreshRemovedCarriesGroupName：组内账号被刷新移除时事件带组名快照。
+func TestRefreshRemovedCarriesGroupName(t *testing.T) {
+	setupAuditTest(t, errors.New("上游返回 account_session_invalid"))
+	withGroupAccount(t, "Tw-3")
+	RefreshAccount("a@example.com")
+	if e := lastEvent(t); e.Action != "removed" || e.GroupName != "Tw-3" {
+		t.Fatalf("removed 事件应带组名 Tw-3: %+v", e)
+	}
+}
+
+// TestRefreshExpiredCarriesGroupName：未开启自动移除时过期事件带组名快照。
+func TestRefreshExpiredCarriesGroupName(t *testing.T) {
+	setupAuditTest(t, errors.New("上游返回 account_session_invalid"))
+	config.Update(map[string]any{"remove_invalid_account": false})
+	withGroupAccount(t, "Tw-4")
+	RefreshAccount("a@example.com")
+	if e := lastEvent(t); e.Action != "expired" || e.GroupName != "Tw-4" {
+		t.Fatalf("expired 事件应带组名 Tw-4: %+v", e)
+	}
+}
+
+// TestRefreshErrorGroupChangeWritesNewEvent：真实链路的去重增量——组 A 失败记 error，
+// 账号改到组 B 后同样原因再失败，必须写第二条带新组名的事件。
+func TestRefreshErrorGroupChangeWritesNewEvent(t *testing.T) {
+	setupAuditTest(t, errors.New("连接被中断"))
+	RefreshAccount("a@example.com") // 组 A = 全局
+	withGroupAccount(t, "Tw-5")     // 改到组 B
+	RefreshAccount("a@example.com")
+	events := repository.ListAccountEvents(10)
+	if len(events) != 2 || events[0].GroupName != "Tw-5" || events[1].GroupName != "全局" {
+		t.Fatalf("改组后同因失败应产生带新组名的新记录: %+v", events)
+	}
+}

@@ -46,13 +46,32 @@ func TestDistinctAPILogAccounts(t *testing.T) {
 		insertAPILogRow(t, "a@x.com", "m1")
 	}
 	insertAPILogRow(t, "b@x.com", "m1")
-	insertAPILogRow(t, "", "m1") // 历史脏数据：空账号行也如实列出
+	insertAPILogRow(t, "", "m1") // "未分配"行：前端用空串当"全部账号"哨兵，distinct 不得返回空串
 
 	got := DistinctAPILogAccounts()
-	if len(got) != 3 {
-		t.Fatalf("distinct 账号应为 3（含空串账号），得到 %d: %+v", len(got), got)
+	if len(got) != 2 {
+		t.Fatalf("distinct 账号应为 2（排除空账号），得到 %d: %+v", len(got), got)
+	}
+	for _, a := range got {
+		if a.Account == "" {
+			t.Fatal("空账号不得出现在下拉数据源里（会覆盖「全部账号」选项文案）")
+		}
 	}
 	if got[0].Account != "a@x.com" || got[0].Count != 3 {
 		t.Fatalf("按条数降序，首位应为 a@x.com(3)，得到 %+v", got[0])
+	}
+}
+
+// TestListAPILogsExactMatchNotPrefix 钉住精确匹配约束：互为前缀的账号不得互相命中。
+func TestListAPILogsExactMatchNotPrefix(t *testing.T) {
+	setupTestDB(t)
+	insertAPILogRow(t, "u@x.com", "m1")
+	insertAPILogRow(t, "u@x.com.tw", "m1")
+
+	if got := ListAPILogs(50, 0, "u@x.com"); len(got) != 1 || got[0].Account != "u@x.com" {
+		t.Fatalf("u@x.com 应精确命中 1 条（不含 u@x.com.tw），得到 %+v", got)
+	}
+	if n := CountAPILogs("u@x.com"); n != 1 {
+		t.Fatalf("u@x.com 的 total 应为 1，得到 %d", n)
 	}
 }

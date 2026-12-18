@@ -67,3 +67,52 @@ func TestAccountEventsEndpointAndManualDeleteAudit(t *testing.T) {
 		t.Fatalf("审计响应不得包含凭证字段: %s", raw)
 	}
 }
+
+// 组内账号被手动删除时，移除事件必须带组名快照——查询必须在删除之前
+// （变异：把查询挪到删除之后，此断言变红）。
+func TestManualDeleteCarriesGroupName(t *testing.T) {
+	r := setupGroupTest(t)
+	r.POST("/api/delete", AdminDeleteAccount)
+	g := &repository.ProxyGroup{Name: "Tw-6", ProxyURL: "socks5://10.0.0.9:1086", Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.UpsertAccount(&repository.Account{
+		Email: "grouped@x.com", Status: "active", Cookies: map[string]string{"sessionKey": "sk"}, ProxyGroupID: g.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := postJSON(t, r, "/api/delete", map[string]any{"email": "grouped@x.com"})
+	if code != http.StatusOK {
+		t.Fatalf("删除应 200: %d %s", code, body)
+	}
+	events := repository.ListAccountEvents(10)
+	if len(events) == 0 || events[0].Email != "grouped@x.com" || events[0].GroupName != "Tw-6" {
+		t.Fatalf("手动删除事件应带组名 Tw-6: %+v", events)
+	}
+}
+
+// 一键删除失效账号：每个被删账号的事件带删除时刻的组名快照。
+func TestDeleteExpiredCarriesGroupName(t *testing.T) {
+	r := setupGroupTest(t)
+	r.POST("/api/delete-expired", AdminDeleteExpired)
+	g := &repository.ProxyGroup{Name: "Tw-7", ProxyURL: "socks5://10.0.0.9:1087", Enabled: true}
+	if err := repository.UpsertProxyGroup(g); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.UpsertAccount(&repository.Account{
+		Email: "dead@x.com", Status: "expired", Cookies: map[string]string{"sessionKey": "sk"}, ProxyGroupID: g.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := postJSON(t, r, "/api/delete-expired", map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("一键删除应 200: %d %s", code, body)
+	}
+	events := repository.ListAccountEvents(10)
+	if len(events) == 0 || events[0].Email != "dead@x.com" || events[0].GroupName != "Tw-7" {
+		t.Fatalf("一键删除事件应带组名 Tw-7: %+v", events)
+	}
+}
