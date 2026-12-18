@@ -123,6 +123,15 @@ func conversationCleanupDue(err error) bool {
 	return err == nil || errors.Is(err, ErrUpstreamRefusal)
 }
 
+// removeInvalidAccountOnSessionError 在建会话确认会话失效时移除账号并写审计事件。
+// 与刷新路径（refreshFailed）和手动删除共用一张事件表；source=api 标明失效是
+// 请求路径发现的，补上此前只删账号不记审计的遗漏。
+func removeInvalidAccountOnSessionError(email string) {
+	repository.DeleteAccount(email)
+	recordAccountEvent(email, eventRemoved, ReasonSessionInvalid+"（上游返回 account_session_invalid）", "api")
+	slog.Warn("[API] 会话失效，已立即移除账号", "email", email)
+}
+
 // requestThinking 判断请求是否应开启思考：模型名 -thinking 后缀，
 // 或客户端显式指定了思考力度（effort 隐含思考）。
 func requestThinking(reqModel string, prompt Prompt) bool {
@@ -219,8 +228,7 @@ func (Dispatcher) Complete(reqModel string, prompt Prompt, onText func(string)) 
 		if err != nil {
 			lastErr = err
 			if s.RemoveInvalidAccount && strings.Contains(err.Error(), "account_session_invalid") {
-				repository.DeleteAccount(email)
-				slog.Warn("[API] 会话失效，已立即移除账号", "email", email)
+				removeInvalidAccountOnSessionError(email)
 			}
 			slog.Warn("[API] 建会话失败，换号重试", "email", email, "err", err)
 			lease.Unlock()
