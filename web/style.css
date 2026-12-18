@@ -187,6 +187,19 @@ body {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* 日志账号过滤：label 行内排布，下拉定宽——账号可能近两百个，随选中项收缩会窄到无法辨认。 */
+.logs-account-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.logs-account-filter .ts-wrapper {
+  width: 300px;
+  flex: none;
+}
 .logs-keep input {
   width: 72px;
   padding: 6px 8px;

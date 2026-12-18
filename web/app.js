@@ -63,6 +63,17 @@ function initAdmin(initialPage = "overview", currentRole = "admin") {
   const $ = (sel) => adminRoot.querySelector(sel);
 
   for (const select of adminRoot.querySelectorAll("select")) {
+    // 日志账号过滤下拉单独初始化：账号可能近两百个，必须保留搜索框（共用配置的
+    // controlInput:null 是为短列表的无搜索样式设的），其余配置与共用一致。
+    if (select.id === "logs-account-filter") {
+      if (!select.tomselect) new TomSelect(select, {
+        copyClassesToDropdown: false,
+        onDelete: () => false,
+        maxOptions: null,
+        onInitialize() { this.control.setAttribute("aria-label", select.getAttribute("aria-label")); },
+      });
+      continue;
+    }
     if (!select.tomselect) new TomSelect(select, {
       controlInput: null,
       copyClassesToDropdown: false,
