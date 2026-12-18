@@ -115,6 +115,7 @@
     "分组": "Group",
     "改组": "Assign",
     "全局": "Global",
+    "代理组": "Proxy group",
     "5 小时用量": "5-hour usage",
     "7 天用量": "7-day usage",
     "点击按用量排序": "Click to sort by usage",

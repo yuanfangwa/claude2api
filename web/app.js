@@ -2191,12 +2191,12 @@ async function runDistribute() {
 async function openAccountEvents() {
   $("#account-events-mask").classList.remove("hidden");
   const body = $("#account-events-body");
-  body.innerHTML = `<tr><td colspan="4" class="empty">加载中…</td></tr>`;
+  body.innerHTML = `<tr><td colspan="5" class="empty">加载中…</td></tr>`;
   try {
     const data = await api("/api/account-events?limit=200");
     const events = data.events || [];
     if (!events.length) {
-      body.innerHTML = `<tr><td colspan="4" class="empty">暂无记录</td></tr>`;
+      body.innerHTML = `<tr><td colspan="5" class="empty">暂无记录</td></tr>`;
       return;
     }
     const label = { removed: "已移除", expired: "已过期", error: "查询失败" };
@@ -2207,12 +2207,13 @@ async function openAccountEvents() {
           <td class="mono">${esc(fmtTime(e.created_at))}</td>
           <td class="mono">${esc(e.email)}</td>
           <td><span class="badge ${e.action === "removed" ? "error" : "unknown"}">${esc(label[e.action] || e.action)}</span><span class="distribute-count">（${esc(source[e.source] || e.source || "—")}）</span></td>
+          <td>${esc(e.group_name || "—")}</td>
           <td>${esc(e.reason || "—")}</td>
         </tr>`,
       )
       .join("");
   } catch (e) {
-    body.innerHTML = `<tr><td colspan="4" class="empty">加载失败: ${esc(e.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="5" class="empty">加载失败: ${esc(e.message)}</td></tr>`;
   }
 }
 
