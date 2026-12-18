@@ -438,14 +438,10 @@ func completionBody(model string, prompt Prompt, attachments []map[string]any, f
 		"timezone":            "America/Los_Angeles",
 	}
 	// Claude.ai 网页端 completion 接口只接受白名单字段，未知字段一律返回
-	// "xxx: Extra inputs are not permitted"（max_tokens、stop_sequences 均已
-	// 实测如此）。停止词不能转发给上游，由代理侧 outputFilter 在本地截断。
-	if prompt.Temperature != nil {
-		body["temperature"] = *prompt.Temperature
-	}
-	if prompt.TopP != nil {
-		body["top_p"] = *prompt.TopP
-	}
+	// "xxx: Extra inputs are not permitted"（max_tokens、stop_sequences 已有
+	// 先例；2026-12-18 实测 temperature 也开始被拒）。温度/核采样在网页端没有
+	// 对应概念、本地无法模拟，只能丢弃；停止词同理不转发，由代理侧
+	// outputFilter 在本地截断。
 	if len(attachments) > 0 {
 		body["attachments"] = attachments
 	}
