@@ -1,14 +1,35 @@
 package repository
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"gorm.io/gorm"
+)
+
+// APILogAdminName 是管理密码直接调用 2api 时，日志里 api_key_name 的标记。
+// 管理密码本身绝不落库，调用方身份只以这个固定标记留痕。
+const APILogAdminName = "admin"
+
+// APILogFilter 是调用日志的过滤条件；空串表示该维度不过滤。
+type APILogFilter struct {
+	Account string
+	// APIKey 按密钥名快照做子串搜索：搜的是日志上显示的名字，密钥事后改名
+	// 不影响既有日志的命中结果。
+	APIKey string
+}
 
 // APILog 是 2api 调用日志。
 type APILog struct {
-	ID             int64           `json:"id" gorm:"primaryKey"`
-	CreatedAt      string          `json:"created_at"`
-	Endpoint       string          `json:"endpoint"`
-	Model          string          `json:"model"`
-	Account        string          `json:"account"`
+	ID        int64  `json:"id" gorm:"primaryKey"`
+	CreatedAt string `json:"created_at"`
+	Endpoint  string `json:"endpoint"`
+	Model     string `json:"model"`
+	Account   string `json:"account"`
+	// APIKeyID / APIKeyName 是调用方密钥的身份快照：ID 用于精确关联，名字是
+	// 写入当时的备注（见 APIKey.LogName）。管理密码直接调用时 ID=0、名字为
+	// APILogAdminName；两者皆空 = 本功能上线之前写入的历史行。
+	APIKeyID       int64           `json:"api_key_id" gorm:"not null;default:0"`
+	APIKeyName     string          `json:"api_key_name" gorm:"not null;default:''"`
 	Stream         bool            `json:"stream"`
 	Success        bool            `json:"success"`
 	StatusCode     int             `json:"status_code"`
@@ -43,33 +64,37 @@ func InsertAPILog(l APILog) {
 	_ = db.Create(&l).Error
 }
 
-// ListAPILogs 返回调用日志；account 非空时按账号子串搜索（手输搜索的自然语义）。
-func ListAPILogs(limit, offset int, account string) []APILog {
+// logFilterQuery 按过滤条件约束查询；两个维度都给出时取交集。
+func logFilterQuery(q *gorm.DB, filter APILogFilter) *gorm.DB {
+	if filter.Account != "" {
+		q = q.Where("account LIKE ?", "%"+filter.Account+"%")
+	}
+	if filter.APIKey != "" {
+		q = q.Where("api_key_name LIKE ?", "%"+filter.APIKey+"%")
+	}
+	return q
+}
+
+// ListAPILogs 返回调用日志，不带请求体与响应体。
+func ListAPILogs(limit, offset int, filter APILogFilter) []APILog {
 	if limit <= 0 {
 		limit = 50
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	q := db.Omit("Request", "Response").Order("id DESC").Limit(limit).Offset(offset)
-	if account != "" {
-		q = q.Where("account LIKE ?", "%"+account+"%")
-	}
+	q := logFilterQuery(db.Omit("Request", "Response"), filter)
 	var out []APILog
-	if err := q.Find(&out).Error; err != nil {
+	if err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error; err != nil {
 		return []APILog{}
 	}
 	return out
 }
 
-// CountAPILogs 返回日志数；account 非空时按账号子串搜索。
-func CountAPILogs(account string) int {
-	q := db.Model(&APILog{})
-	if account != "" {
-		q = q.Where("account LIKE ?", "%"+account+"%")
-	}
+// CountAPILogs 返回日志数。
+func CountAPILogs(filter APILogFilter) int {
 	var n int64
-	if err := q.Count(&n).Error; err != nil {
+	if err := logFilterQuery(db.Model(&APILog{}), filter).Count(&n).Error; err != nil {
 		return 0
 	}
 	return int(n)

@@ -545,6 +545,7 @@
             <button id="btn-logs-refresh" class="btn">刷新</button>
             <button id="btn-logs-delete" class="btn" disabled>删除选中</button>
             <input id="logs-account-filter" type="search" placeholder="搜索账号" autocomplete="off" aria-label="按账号搜索调用日志" class="search-inp" />
+            <input id="logs-key-filter" type="search" placeholder="搜索密钥" autocomplete="off" aria-label="按密钥搜索调用日志" class="search-inp" />
             <div class="stats" id="logs-stats" role="status"></div>
             <div class="logs-keep">
               <span>仅保留最近</span>
@@ -561,6 +562,7 @@
                   <th><input id="logs-check-all" type="checkbox" aria-label="全选本页" /></th>
                   <th class="log-time">时间</th>
                   <th class="log-account-col">账号</th>
+                  <th class="log-key-col" title="调用方使用的 API 密钥">密钥</th>
                   <th class="log-model-col">模型</th>
                   <th class="log-effort" title="请求指定的思考力度">力度</th>
                   <th class="log-mode">响应方式</th>
@@ -573,7 +575,7 @@
               </thead>
               <tbody id="logs-body">
                 <tr>
-                  <td colspan="11" class="empty">加载中…</td>
+                  <td colspan="12" class="empty">加载中…</td>
                 </tr>
               </tbody>
             </table>

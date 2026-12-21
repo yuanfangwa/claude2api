@@ -338,10 +338,10 @@ func AdminDeleteKey(c *gin.Context) {
 func AdminListLogs(c *gin.Context) {
 	limit := atoiDefault(c.Query("limit"), 50)
 	offset := atoiDefault(c.Query("offset"), 0)
-	account := c.Query("account")
+	filter := repository.APILogFilter{Account: c.Query("account"), APIKey: c.Query("api_key")}
 	c.JSON(http.StatusOK, gin.H{
-		"logs":  repository.ListAPILogs(limit, offset, account),
-		"total": repository.CountAPILogs(account),
+		"logs":  repository.ListAPILogs(limit, offset, filter),
+		"total": repository.CountAPILogs(filter),
 	})
 }
 

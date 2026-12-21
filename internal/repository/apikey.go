@@ -26,6 +26,26 @@ type APIKey struct {
 	CreatedAt     string   `json:"created_at" gorm:"not null;default:''"`
 }
 
+// keyLogNameTailDigits 是无备注密钥在调用日志里保留的末尾位数：足以和
+// 密钥管理页对照，又不构成可用凭据。
+const keyLogNameTailDigits = 4
+
+// LogName 返回密钥在调用日志里的显示名：有备注用备注，没有则退回
+// "****"+末 4 位。调用日志存的是这个值的快照，密钥事后改名或被删除，
+// 历史日志仍按当时的名字显示。
+func (k *APIKey) LogName() string {
+	if k == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(k.Name); name != "" {
+		return name
+	}
+	if len(k.Key) <= keyLogNameTailDigits {
+		return "****"
+	}
+	return "****" + k.Key[len(k.Key)-keyLogNameTailDigits:]
+}
+
 func normalizeKeyRecord(k *APIKey) {
 	if k == nil {
 		return

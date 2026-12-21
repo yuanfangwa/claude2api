@@ -2393,6 +2393,9 @@ let logsPage = 1;
 let logsPageSize = 10;
 let logsTotal = 0;
 let logsAccount = "";
+let logsKey = "";
+// 调用日志表的列数（= index.html 日志表表头 <th> 数量），占位行用它铺满表宽。
+const LOGS_COLSPAN = 12;
 const fmtSeconds = (ms) => ms ? `${(ms / 1000).toFixed(2)} s` : "—";
 const logNumbers = new Intl.NumberFormat("zh-CN");
 
@@ -2401,18 +2404,20 @@ async function loadLogs() {
   const offset = (logsPage - 1) * logsPageSize;
   try {
     const accountParam = logsAccount ? `&account=${encodeURIComponent(logsAccount)}` : "";
-    const data = await api(`/api/logs?limit=${logsPageSize}&offset=${offset}${accountParam}`);
+    const keyParam = logsKey ? `&api_key=${encodeURIComponent(logsKey)}` : "";
+    const data = await api(`/api/logs?limit=${logsPageSize}&offset=${offset}${accountParam}${keyParam}`);
     const logs = data.logs || [];
     logsTotal = data.total || 0;
     $("#logs-stats").textContent = `共 ${logNumbers.format(logsTotal)} 次调用`;
     if (!logs.length) {
-      body.innerHTML = `<tr><td colspan="11" class="empty">暂无调用日志</td></tr>`;
+      body.innerHTML = `<tr><td colspan="${LOGS_COLSPAN}" class="empty">暂无调用日志</td></tr>`;
       updateLogSelection();
       renderLogsPager();
       return;
     }
     body.innerHTML = logs
       .map((l) => {
+        const keyLabel = logKeyLabel(l);
         const output = l.output_tokens + (l.thinking_tokens ?? 0);
         const hasUsage = l.success || l.input_tokens > 0 || output > 0;
         const firstTone = l.first_token_ms === 0 ? "muted" : l.first_token_ms <= 3000 ? "ok" : l.first_token_ms <= 10000 ? "warn" : "err";
@@ -2421,6 +2426,7 @@ async function loadLogs() {
         <td><input class="log-check" type="checkbox" value="${l.id}" aria-label="选择日志 ${l.id}"></td>
         <td class="log-time"><time datetime="${esc(l.created_at)}">${esc(fmtTime(l.created_at))}</time></td>
         <td>${l.account ? `<button class="log-copy log-account" data-copy="${esc(l.account)}" title="${esc(l.account)} · 点击复制">${esc(l.account)}</button>` : '<span class="log-secondary">未分配</span>'}</td>
+        <td class="log-key-col">${keyLabel ? `<span class="log-key" title="${esc(keyLabel)}">${esc(keyLabel)}</span>` : '<span class="log-secondary" title="密钥记录功能上线前的调用">—</span>'}</td>
         <td><button class="log-copy log-model" data-copy="${esc(l.model)}" title="${esc(l.model)} · 点击复制"><img src="/static/claude.svg" alt="" width="15" height="15"><span>${esc(l.model)}</span></button></td>
         <td class="log-effort">${l.effort ? `<span class="log-effort-value" title="思考力度">${esc(l.effort)}</span>` : '<span class="log-secondary">—</span>'}</td>
         <td class="log-mode"><span class="${l.stream ? "is-stream" : ""}">${l.stream ? "流式" : "非流式"}</span></td>
@@ -2436,7 +2442,7 @@ async function loadLogs() {
     renderLogsPager();
   } catch (e) {
     $("#logs-stats").textContent = "";
-    body.innerHTML = `<tr><td colspan="10" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${LOGS_COLSPAN}" class="empty">加载失败：${esc(e.message)}</td></tr>`;
     updateLogSelection();
   }
 }
@@ -2486,6 +2492,7 @@ async function showLogDetail(id) {
       <div class="log-detail-meta">
         <div class="log-meta-item"><small>请求</small><b>${esc(l.endpoint)}</b><span class="model-icon-label">${esc(l.model || "—")}</span></div>
         ${logMeta("账号", l.account || "—")}
+        ${logMeta("密钥", logKeyLabel(l) || "未记录")}
         ${logMeta("结果", `${l.success ? "成功" : "失败"} · HTTP ${l.status_code || "—"}`, fmtTime(l.created_at))}
         ${logMeta("性能", `${fmtSeconds(l.first_token_ms)} 首字`, `${Number(l.tps || 0).toFixed(1)} TPS · ${fmtSeconds(l.duration_ms)} 总耗时`)}
         ${logMeta("可见思考", l.thinking_tokens == null ? "未记录" : `${l.thinking_tokens} 估算 Token`)}
@@ -2500,6 +2507,14 @@ async function showLogDetail(id) {
   } catch (e) {
     showMsg("加载日志详情失败: " + e.message, "err");
   }
+}
+
+// 调用方密钥的显示文本。密钥调用带 api_key_id（>0），显示写入当时的名字快照；
+// 没有 ID 却有名字的是管理密码直接调用（后端记的固定标记）；两者皆空是密钥
+// 记录上线之前写入的历史行，返回空串由调用处显示占位。
+function logKeyLabel(l) {
+  if (l.api_key_id > 0) return l.api_key_name || `#${l.api_key_id}`;
+  return l.api_key_name ? "管理员" : "";
 }
 
 function logMeta(label, value, sub = "") {
@@ -2679,13 +2694,23 @@ $("#logs-page-size").addEventListener("change", (e) => {
   logsPage = 1;
   loadLogs();
 });
-$("#logs-account-filter").addEventListener("input", debounceLogSearch(() => {
-  logsAccount = document.querySelector("#logs-account-filter").value.trim();
-  logsPage = 1;
-  loadLogs();
-}));
+bindLogSearch("#logs-account-filter", (value) => {
+  logsAccount = value;
+});
+bindLogSearch("#logs-key-filter", (value) => {
+  logsKey = value;
+});
 
-// 账号搜索防抖：输入停顿 400ms 才查询，避免每敲一个字符就打一次接口。
+// 日志搜索框共用：输入停顿后把输入值交给 apply，并回到第 1 页重新加载。
+function bindLogSearch(selector, apply) {
+  document.querySelector(selector).addEventListener("input", debounceLogSearch((e) => {
+    apply(e.target.value.trim());
+    logsPage = 1;
+    loadLogs();
+  }));
+}
+
+// 搜索防抖：输入停顿 400ms 才查询，避免每敲一个字符就打一次接口。
 function debounceLogSearch(fn) {
   let timer = null;
   return (...args) => {

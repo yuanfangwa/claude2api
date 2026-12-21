@@ -754,18 +754,25 @@ body > .ts-dropdown { z-index: 1100; }
 #page-logs .toolbar { align-items: center; margin-bottom: 16px; }
 #page-logs .table-area { border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--bg) 35%, white); }
 #page-logs .pager { justify-content: center; }
+/* 列宽之和必须正好 100%（web/logs_key_test.go 钉住），最小宽度不随加列而变——
+   超出容器会把最右的"详情"列挤出首屏。数值按内容自然宽度分配（1280px 下实测，
+   中文/英文文案与最长样本取大者）：时间 131、账号 198、密钥 65、模型 201、力度 49、
+   TPS 50、状态码 95、输入/输出 111、详情 84 与语言无关，各留 2~7px 余量；
+   响应方式（英文 Non-streaming 99）与耗时（英文 First token 136）在 1280 下放不下
+   英文全文，余量优先给它们，英文模式的溢出仍小于加密钥列之前。 */
 .log-table { min-width: 1280px; table-layout: fixed; font-size: 12px; }
 .log-table th { padding: 12px 10px; background: color-mix(in srgb, var(--fg) 3%, var(--bg)); color: var(--fg); font-weight: 500; }
 .log-table td { padding: 9px 10px; vertical-align: middle; white-space: nowrap; }
-.log-table th.log-time { width: 12.5%; }
-.log-table th.log-account-col { width: 16.5%; }
-.log-table th.log-model-col { width: 18%; }
-.log-table th.log-effort { width: 5%; }
-.log-table th.log-mode { width: 7%; }
-.log-table th.log-tps { width: 6%; }
-.log-table th.log-status-col { width: 8%; }
-.log-table th.log-token { width: 8%; }
-.log-table th.log-performance { width: 9%; }
+.log-table th.log-time { width: 10.5%; }
+.log-table th.log-account-col { width: 15.75%; }
+.log-table th.log-key-col { width: 5.5%; }
+.log-table th.log-model-col { width: 16%; }
+.log-table th.log-effort { width: 4%; }
+.log-table th.log-mode { width: 7.5%; }
+.log-table th.log-tps { width: 4%; }
+.log-table th.log-status-col { width: 7.6%; }
+.log-table th.log-token { width: 8.9%; }
+.log-table th.log-performance { width: 10.25%; }
 .log-table th.log-details { width: 7.5%; }
 .log-table .log-effort, .log-table .log-mode, .log-table .log-status-col, .log-table .log-details { text-align: center; }
 .log-table tbody tr { transition: background .16s ease; cursor: pointer; }
@@ -783,6 +790,7 @@ body > .ts-dropdown { z-index: 1100; }
 .log-copy { padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .log-copy:hover { color: var(--accent); }
 .log-account { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-key { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-model { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg); line-height: 1.4; }
 .log-model img { flex: none; }
 .log-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

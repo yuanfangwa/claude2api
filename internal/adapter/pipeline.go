@@ -193,6 +193,14 @@ func logCompletion(endpoint, model string, stream bool, prompt service.Prompt, o
 		DurationMs: durationMs, FirstTokenMs: firstTokenMs,
 		Effort: prompt.Effort,
 	}
+	// 调用方身份：/v1 路由全部经 APIKey() 中间件，带密钥的请求 prompt.APIKey
+	// 非 nil；能走到这里却为 nil 的只有管理密码调用，记固定标记而非留空，
+	// 否则与本功能上线前的历史行无从区分。落库的只有 ID 与名字快照，没有密钥值。
+	if prompt.APIKey != nil {
+		log.APIKeyID, log.APIKeyName = prompt.APIKey.ID, prompt.APIKey.LogName()
+	} else {
+		log.APIKeyName = repository.APILogAdminName
+	}
 	if generationMs := durationMs - firstTokenMs; generationMs > 0 {
 		log.TPS = float64(outputTokens) * 1000 / float64(generationMs)
 	}
